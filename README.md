@@ -8,7 +8,7 @@ Runs locally on a Mac; all data stays in `data/assistant.db` on that Mac.
 
 ## Start it
 
-1. Install Python 3 if `python3 --version` doesn't work (macOS offers to install it the first time you run that).
+1. It needs Python 3.10 or newer. macOS ships 3.9, so install a newer one with [Homebrew](https://brew.sh): `brew install python@3.12`.
 2. In Terminal:
    ```bash
    git clone https://github.com/folettary/job-application-assistant.git

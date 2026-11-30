@@ -2,9 +2,18 @@
 # Starts the Application Assistant on this Mac and opens it in the browser.
 set -e
 cd "$(dirname "$0")"
+# Needs Python 3.10+. macOS ships 3.9, so prefer a newer one (e.g. from `brew install python@3.12`).
+PY=""
+for c in python3.13 python3.12 python3.11 python3.10 python3; do
+  if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then PY="$c"; break; fi
+done
+if [ -z "$PY" ]; then
+  echo "This app needs Python 3.10 or newer. Install it with: brew install python@3.12"
+  exit 1
+fi
 if [ ! -d .venv ]; then
   echo "First run: setting things up (one minute)..."
-  python3 -m venv .venv
+  "$PY" -m venv .venv
   ./.venv/bin/pip install --quiet --upgrade pip
 fi
 ./.venv/bin/pip install --quiet -r requirements.txt
