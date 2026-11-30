@@ -107,6 +107,35 @@ def html_to_text(raw: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+# Job boards that aggregate listings and block automated reading. The real application
+# usually lives on the employer's own system, linked from "Apply on company site".
+AGGREGATORS = {
+    "indeed.com": "Indeed",
+    "linkedin.com": "LinkedIn",
+    "glassdoor.com": "Glassdoor",
+    "ziprecruiter.com": "ZipRecruiter",
+    "monster.com": "Monster",
+    "simplyhired.com": "SimplyHired",
+    "dice.com": "Dice",
+}
+
+
+def aggregator_name(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    for suffix, name in AGGREGATORS.items():
+        if host == suffix or host.endswith("." + suffix):
+            return name
+    return ""
+
+
+def aggregator_message(name: str) -> str:
+    return (
+        f"{name} doesn't let apps read its job pages. Two easy options: on {name}, click "
+        f"\"Apply on company site\" and paste that link here instead (it's often Workday, Greenhouse or Lever, "
+        f"which gets you the application questions too). Or click \"Enter it by hand\" and paste the job description."
+    )
+
+
 def _get(client: httpx.Client, url: str, **kw) -> httpx.Response:
     try:
         r = client.get(url, **kw)
@@ -114,6 +143,11 @@ def _get(client: httpx.Client, url: str, **kw) -> httpx.Response:
         raise FetchError(f"Couldn't reach {urlparse(url).hostname}: {e.__class__.__name__}") from e
     if r.status_code == 404:
         raise FetchError("That job wasn't found. It may have been closed or the link is incomplete.")
+    if r.status_code in (401, 403, 429):
+        raise FetchError(
+            f"{urlparse(url).hostname} blocks apps from reading its pages. "
+            "Copy the job description from the page and paste it in by hand."
+        )
     if r.status_code >= 400:
         raise FetchError(f"The site answered with an error ({r.status_code}).")
     return r
@@ -389,6 +423,8 @@ def fetch_job(url: str, ats: str, transport: httpx.BaseTransport | None = None) 
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         raise FetchError("Paste the full job link, starting with https://")
+    if name := aggregator_name(url):
+        raise FetchError(aggregator_message(name))
     with httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True, transport=transport) as client:
         if ids := _greenhouse_ids(url):
             return fetch_greenhouse(client, *ids)

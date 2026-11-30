@@ -120,3 +120,17 @@ def test_bad_links():
         fetcher.fetch_job("not a link", "", T)
     with pytest.raises(fetcher.FetchError):
         fetcher.fetch_job("https://jobs.lever.co/acme/missing", "Lever", T)
+
+
+def test_aggregators_get_helpful_message_without_fetching():
+    with pytest.raises(fetcher.FetchError) as e:
+        fetcher.fetch_job("https://www.indeed.com/viewjob?jk=abc", "", T)
+    assert "Apply on company site" in str(e.value)
+    assert fetcher.aggregator_name("https://www.linkedin.com/jobs/view/1") == "LinkedIn"
+
+
+def test_blocked_site_message():
+    blocked = httpx.MockTransport(lambda r: httpx.Response(403))
+    with pytest.raises(fetcher.FetchError) as e:
+        fetcher.fetch_job("https://careers.example.com/job/1", "", blocked)
+    assert "paste it in by hand" in str(e.value)

@@ -174,7 +174,15 @@ function openAddJob() {
   const details = h("div", { class: "reveal", hidden: true });
   const doFetch = async () => {
     if (!form.url.value.trim()) return toast("Paste the job link first", true);
-    const got = await api("POST", "/api/fetch-job", { url: form.url.value }, "Reading the posting and its application form…");
+    let got;
+    try {
+      got = await api("POST", "/api/fetch-job", { url: form.url.value }, "Reading the posting and its application form…");
+    } catch (e) {
+      fill(fetchNote, h("div", { class: "notice warn" }, e.message));
+      fetchNote.hidden = false;
+      details.hidden = false;
+      return;
+    }
     for (const k of ["company", "title", "posting_text", "questions_text"]) if (got[k]) form[k].value = got[k];
     const found = got.question_count
       ? `Found the posting and ${got.question_count} application question${got.question_count > 1 ? "s" : ""}${got.ats ? ` from ${got.ats}` : ""}.`
