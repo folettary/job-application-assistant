@@ -1,0 +1,152 @@
+"""Data shapes shared by the database, the API and Claude's structured outputs."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+# ---------- Profile (her single source of truth) ----------
+
+
+class Link(BaseModel):
+    label: str = Field(description="e.g. LinkedIn, Portfolio, GitHub")
+    url: str
+
+
+class Accomplishment(BaseModel):
+    id: str = Field(description="Short stable id, e.g. 'a1'")
+    text: str = Field(description="What she did and the result, in her words")
+    metrics: str = Field(default="", description="Numbers that back it up, if any")
+    skills: list[str] = Field(default_factory=list)
+
+
+class Experience(BaseModel):
+    id: str = Field(description="Short stable id, e.g. 'e1'")
+    company: str
+    title: str
+    location: str = ""
+    start: str = Field(default="", description="e.g. 'Mar 2019'")
+    end: str = Field(default="", description="e.g. 'Present'")
+    description: str = Field(default="", description="One-line context about the role/team")
+    accomplishments: list[Accomplishment] = Field(default_factory=list)
+
+
+class Education(BaseModel):
+    school: str
+    degree: str = ""
+    field: str = ""
+    start: str = ""
+    end: str = ""
+    details: str = ""
+
+
+class Certification(BaseModel):
+    name: str
+    issuer: str = ""
+    year: str = ""
+
+
+class Profile(BaseModel):
+    name: str = ""
+    headline: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = ""
+    links: list[Link] = Field(default_factory=list)
+    summary: str = ""
+    experiences: list[Experience] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    education: list[Education] = Field(default_factory=list)
+    certifications: list[Certification] = Field(default_factory=list)
+    extra_notes: str = Field(
+        default="",
+        description="Anything else true about her that drafts may use: volunteering, awards, preferences",
+    )
+
+
+class AnswerBankItem(BaseModel):
+    question: str
+    answer: str
+
+
+DEFAULT_ANSWER_BANK = [
+    AnswerBankItem(question="Are you legally authorized to work in the United States?", answer=""),
+    AnswerBankItem(question="Will you now or in the future require visa sponsorship?", answer=""),
+    AnswerBankItem(question="What are your salary expectations?", answer=""),
+    AnswerBankItem(question="When can you start? / What is your notice period?", answer=""),
+    AnswerBankItem(question="Are you willing to relocate?", answer=""),
+    AnswerBankItem(question="Are you open to remote / hybrid / on-site work?", answer=""),
+    AnswerBankItem(question="Why are you looking to leave your current role?", answer=""),
+    AnswerBankItem(question="How did you hear about this position?", answer=""),
+]
+
+
+# ---------- Job analysis ----------
+
+
+class JobAnalysis(BaseModel):
+    company: str
+    title: str
+    location: str = ""
+    must_haves: list[str] = Field(description="Hard requirements from the posting")
+    nice_to_haves: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(description="Skills/terms an ATS or recruiter will scan for")
+    responsibilities: list[str] = Field(default_factory=list)
+    culture_notes: str = Field(default="", description="Tone, values, team details worth echoing")
+    fit_summary: str = Field(description="2-3 sentences: how her profile lines up, strongest angles")
+    gaps: list[str] = Field(
+        default_factory=list,
+        description="Requirements her profile does not show evidence for. Be honest.",
+    )
+
+
+# ---------- Drafts ----------
+
+
+class ResumeBullet(BaseModel):
+    text: str
+    source_ids: list[str] = Field(
+        description="Ids of the profile accomplishments this bullet is based on. Empty only if it uses no profile fact."
+    )
+    flagged: bool = Field(
+        description="True if the bullet states anything not directly supported by the cited profile facts"
+    )
+    note: str = Field(default="", description="Why it is flagged, or what was emphasized for this job")
+
+
+class ResumeRole(BaseModel):
+    experience_id: str
+    company: str
+    title: str
+    location: str = ""
+    start: str = ""
+    end: str = ""
+    bullets: list[ResumeBullet]
+
+
+class TailoredResume(BaseModel):
+    headline: str
+    summary: str
+    roles: list[ResumeRole]
+    skills: list[str] = Field(description="Ordered most-relevant first; only skills from her profile")
+    change_notes: str = Field(description="Short explanation to her of what was tailored and why")
+
+
+class CoverLetter(BaseModel):
+    text: str = Field(description="The full letter, plain text with blank lines between paragraphs")
+    flagged_claims: list[str] = Field(
+        default_factory=list, description="Any sentence that goes beyond her profile facts"
+    )
+    change_notes: str = ""
+
+
+class FormAnswer(BaseModel):
+    question: str
+    answer: str
+    source: str = Field(description="'answer bank', 'profile', or 'needs her input'")
+    flagged: bool = Field(description="True if she must check or fill this in herself")
+    note: str = ""
+
+
+class FormAnswers(BaseModel):
+    answers: list[FormAnswer]

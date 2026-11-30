@@ -1,0 +1,59 @@
+# Application Assistant
+
+A private, single-user app for a deliberate job search. She keeps one detailed profile, and for each
+job she picks the app drafts a tailored resume, cover letter and answers to that application's own
+questions. She reviews, edits and approves every piece. Nothing is ever submitted by the app.
+
+Runs locally on a Mac; all data stays in `data/assistant.db` on that Mac.
+
+## Start it
+
+1. Install Python 3 if `python3 --version` doesn't work (macOS offers to install it the first time you run that).
+2. In Terminal:
+   ```bash
+   git clone https://github.com/folettary/job-application-assistant.git
+   cd job-application-assistant
+   ./run.sh
+   ```
+   The first run sets things up (about a minute). The app opens at http://localhost:8765.
+3. Go to **Settings** and paste an Anthropic API key (create one at console.anthropic.com → API Keys).
+
+## How she uses it
+
+1. **My profile**: import her current resume (PDF, Word or pasted text). Claude turns it into a
+   structured profile: roles, accomplishments with metrics, skills, education. She reviews it and adds
+   anything the resume left out. More detail here means better drafts.
+2. **Answer bank**: her standard answers (work authorization, sponsorship, salary, start date...).
+   These are used word for word on every application.
+3. **Jobs → Add job**: paste the job link and click **Fetch posting & questions**.
+   - Greenhouse, Lever, Ashby: the posting and every custom application question are pulled in.
+   - Workday, iCIMS: the posting is pulled in where possible; their questions only appear after
+     signing in to that employer's portal, so she pastes them in when she gets there.
+   - Other sites: the app reads the page and picks up any form questions it finds. Otherwise paste.
+4. For each job: **Overview** shows how she fits and any gaps. **Resume**, **Cover letter** and
+   **Form answers** each get a draft that she edits directly or asks Claude to revise.
+   - Every resume bullet shows which profile accomplishment it came from.
+   - Anything that goes beyond her profile is flagged, and she can't approve until she has checked
+     or removed each flag.
+   - Any edit sends the item back to "Needs review". Version history keeps every version.
+5. **Apply**: once approved, download the resume and cover letter (.docx) and copy each field
+   (contact info, work history, education, answers) into the employer's form, with tips per system.
+   She submits it herself, then clicks "I've submitted it" to track it.
+
+## Models
+
+- Drafting: `claude-opus-5-5` (override with `JAA_DRAFT_MODEL`)
+- Reading resumes and postings: `claude-haiku-5-5` (override with `JAA_EXTRACT_MODEL`)
+
+Drafts use structured outputs, and a code check flags any resume bullet that doesn't cite a real
+profile accomplishment.
+
+## Development
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest
+```
+
+Planned next: a Chrome extension that fills the open application form from the approved packet,
+one page at a time, never clicking submit.

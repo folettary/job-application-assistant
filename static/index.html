@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Application Assistant</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Application<br>Assistant</div>
+    <nav>
+      <a href="#/jobs" data-nav="jobs">Jobs</a>
+      <a href="#/profile" data-nav="profile">My profile</a>
+      <a href="#/answers" data-nav="answers">Answer bank</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
+    </nav>
+    <p class="sidebar-note">Everything stays on this Mac. Nothing is sent to an employer by this app.</p>
+  </aside>
+  <main id="main"></main>
+  <div id="toast" class="toast" hidden></div>
+  <div id="busy" class="busy" hidden><div class="busy-box"><div class="spinner"></div><span id="busy-text">Working...</span></div></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
