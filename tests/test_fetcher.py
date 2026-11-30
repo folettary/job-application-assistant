@@ -134,3 +134,52 @@ def test_blocked_site_message():
     with pytest.raises(fetcher.FetchError) as e:
         fetcher.fetch_job("https://careers.example.com/job/1", "", blocked)
     assert "paste it in by hand" in str(e.value)
+
+
+NEOGOV_ITEM = """<div class="row-fluid question-item">
+  <div class="span1 text-right question-index-container"><span class="question-index{req}">{n}</span></div>
+  <div class="span11 question-container"><span>{label}</span><ul>{opts}</ul></div>
+</div>"""
+NEOGOV_TERMS = """<form><label><input type="checkbox"> I accept the Privacy Policy and Terms of Use. ( required )</label></form>"""
+NEOGOV_JSONLD = """<script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting","title":"Environmental Health Specialist III",
+"hiringOrganization":{"name":"County of Monterey"},"description":"<p>Inspect food facilities, pools and permitted sites across the county, investigate complaints, enforce state and local codes, and lead complex environmental health programs with other agencies, businesses and the public.</p>"}</script>"""
+
+
+def _neogov_page(questions_html: str) -> str:
+    return f"""<html><head><title>Job Opportunities | County of Monterey</title>{NEOGOV_JSONLD}</head><body>
+{NEOGOV_TERMS}<div id="details-info" class="tab-pane active">Posting</div>
+<div id="details-questions" class="job-details-questions tab-pane"><dl><dt></dt><dd>{questions_html}</dd></dl></div></body></html>"""
+
+
+def test_governmentjobs_reads_supplemental_questions():
+    items = "".join([
+        NEOGOV_ITEM.format(req=" required", n="01", label="Are you able to read, speak and write effectively in English and Spanish? (Select One)", opts="<li>Yes</li><li>No</li>"),
+        NEOGOV_ITEM.format(req=" required", n="02", label="Please describe your experience with\n   permitted and unpermitted facilities.", opts=""),
+        NEOGOV_ITEM.format(req="", n="03", label="How did you hear about this position?", opts="<li>Website</li><li>Referral</li>"),
+    ])
+    page = _neogov_page(items)
+    t = httpx.MockTransport(lambda r: httpx.Response(200, text=page))
+    job = fetcher.fetch_job("https://www.governmentjobs.com/careers/montereycounty/jobs/5303480/ehs-iii", "GovernmentJobs", t).to_dict()
+    assert job["company"] == "County of Monterey" and job["title"] == "Environmental Health Specialist III"
+    assert job["questions_text"].splitlines() == [
+        "Are you able to read, speak and write effectively in English and Spanish? (Select One)  [Options: Yes / No]  [Required]",
+        "Please describe your experience with permitted and unpermitted facilities.  [Required]",
+        "How did you hear about this position?  [Options: Website / Referral]",
+    ]
+    assert "Privacy" not in job["questions_text"] and not job["message"]
+
+
+def test_governmentjobs_without_questions_explains_sign_in():
+    t = httpx.MockTransport(lambda r: httpx.Response(200, text=_neogov_page("")))
+    job = fetcher.fetch_job("https://www.governmentjobs.com/careers/montereycounty/jobs/1/x", "GovernmentJobs", t).to_dict()
+    assert job["question_count"] == 0
+    assert "GovernmentJobs shows its supplemental questions only after you sign in" in job["message"]
+
+
+def test_generic_skips_site_chrome_forms_and_boilerplate():
+    page = GENERIC.replace("<body>", """<body><form id="login"><label>Username</label><input type="password"></form>
+<form class="site-search"><label>Keywords</label></form>
+<form><label>Sign up for job alerts</label><label>I accept the Privacy Policy</label></form>""")
+    t = httpx.MockTransport(lambda r: httpx.Response(200, text=page))
+    job = fetcher.fetch_job("https://umbrella.example.com/jobs/9", "", t).to_dict()
+    assert job["questions_text"] == "What draws you to patient care?"

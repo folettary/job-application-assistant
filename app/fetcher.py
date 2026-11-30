@@ -354,7 +354,36 @@ def fetch_workday(client: httpx.Client, host: str, tenant: str, site: str, path:
     return job
 
 
+# ---------- GovernmentJobs (NEOGOV) ----------
+
+
+def _neogov_question(item) -> Question | None:
+    box = item.select_one(".question-container")
+    label_el = box.find("span", recursive=False) if box else None
+    label = re.sub(r"\s+", " ", label_el.get_text(" ", strip=True)) if label_el else ""
+    if not label:
+        return None
+    options = [li.get_text(" ", strip=True) for li in box.select("ul > li")]
+    required = item.select_one(".question-index.required") is not None
+    return Question(label=label, required=required, options=[o for o in options if o])
+
+
 # ---------- Generic page ----------
+
+# Site furniture that shows up as form labels but is never an application question.
+BOILERPLATE_LABEL = re.compile(
+    r"privacy policy|terms of (use|service)|cookie|sign ?in|log ?in|username|password|remember me"
+    r"|email alerts?|job alerts?|newsletter|subscribe|^search\b|keywords?$",
+    re.I,
+)
+
+
+def _is_site_chrome_form(form) -> bool:
+    """Sign-in, search and newsletter forms, not the job application."""
+    if form.find("input", type="password"):
+        return True
+    marker = " ".join(filter(None, [form.get("id", ""), " ".join(form.get("class", [])), form.get("action", ""), form.get("role", "")])).lower()
+    return any(w in marker for w in ("login", "signin", "sign-in", "search", "newsletter", "subscribe", "alert"))
 
 
 def fetch_generic(client: httpx.Client, url: str, ats: str) -> FetchedJob:
@@ -399,16 +428,30 @@ def fetch_generic(client: httpx.Client, url: str, ats: str) -> FetchedJob:
             job.title = soup.title.get_text(strip=True)
 
     qs = []
-    for form in soup.find_all("form"):
-        for lab in form.find_all(["label", "legend"]):
-            text = lab.get_text(" ", strip=True).rstrip("*✱ ").strip()
-            if 3 < len(text) < 400:
-                qs.append(Question(label=text))
+    # NEOGOV (governmentjobs.com) lists the supplemental questions on the posting's Questions tab.
+    # Its only <form> is the site's terms-of-use checkbox, so don't read form labels there.
+    neogov_items = soup.select("#details-questions .question-item")
+    if neogov_items:
+        job.ats = job.ats or "GovernmentJobs"
+        qs = [q for q in (_neogov_question(item) for item in neogov_items) if q]
+    else:
+        for form in soup.find_all("form"):
+            if _is_site_chrome_form(form):
+                continue
+            for lab in form.find_all(["label", "legend"]):
+                text = lab.get_text(" ", strip=True).rstrip("*✱ ").strip()
+                if 3 < len(text) < 400 and not BOILERPLATE_LABEL.search(text):
+                    qs.append(Question(label=text))
     job.questions = _dedupe(qs)
     job.questions_found = bool(job.questions)
 
     if len(job.posting_text) < 200:
         job.message = "This page loads its content in a way the app can't read. Copy the job description from the page and paste it in."
+    elif job.ats == "GovernmentJobs" and not job.questions:
+        job.message = (
+            "GovernmentJobs shows its supplemental questions only after you sign in and start the application. "
+            "When you reach them, paste them into Application questions and redraft the answers."
+        )
     elif ats in ("iCIMS", "Taleo", "SuccessFactors") and not job.questions:
         job.message = f"{ats} shows its application questions after you sign in. Paste them into Application questions when you reach them."
     elif not job.questions:

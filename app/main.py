@@ -71,6 +71,7 @@ ATS_HOSTS = {
     "successfactors.com": "SuccessFactors",
     "jobvite.com": "Jobvite",
     "bamboohr.com": "BambooHR",
+    "governmentjobs.com": "GovernmentJobs",
 }
 
 

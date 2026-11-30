@@ -624,6 +624,11 @@ const ATS_TIPS = {
     "Watch for a final 'Submit' step after the questionnaire. Pages save as you go.",
   ],
   Ashby: ["Ashby is one page. Upload the resume and paste answers. It may auto-fill from the resume, so check those fields."],
+  GovernmentJobs: [
+    "GovernmentJobs (NEOGOV) needs a free account, and one application profile is reused across every agency. Fill in work history carefully once.",
+    "Supplemental questions are often scored. Answer each fully; \"see resume\" usually counts as incomplete.",
+    "Attach any certificates or licenses the questions ask for before you submit.",
+  ],
 };
 
 async function drawPacketAsync(container) {
