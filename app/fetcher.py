@@ -132,9 +132,9 @@ def aggregator_name(url: str) -> str:
 
 def aggregator_message(name: str) -> str:
     return (
-        f"{name} doesn't let apps read its job pages. Two easy options: on {name}, click "
-        f"\"Apply on company site\" and paste that link here instead (it's often Workday, Greenhouse or Lever, "
-        f"which gets you the application questions too). Or click \"Enter it by hand\" and paste the job description."
+        f"{name} doesn't let apps read its job pages, so paste the page instead: on the {name} listing press Cmd+A, "
+        f"then Cmd+C, and paste it in the box below. Tip: if the listing has \"Apply on company site\", that link "
+        f"usually works here directly and brings the application questions with it."
     )
 
 
@@ -507,6 +507,22 @@ def page_digest(soup: BeautifulSoup, limit: int = 80000) -> str:
     return "\n\n".join(parts)[:limit]
 
 
+def questions_from_reading(got: dict) -> list[Question]:
+    return _dedupe(
+        [
+            Question(
+                label=q["label"],
+                required=bool(q.get("required")),
+                options=list(q.get("options") or []),
+                kind="eeo" if q.get("kind") == "eeo" else "custom",
+                max_length=q.get("max_length"),
+            )
+            for q in got.get("questions", [])
+            if q.get("label")
+        ]
+    )
+
+
 def _read_with_claude(job: FetchedJob, soup: BeautifulSoup, url: str, reader) -> None:
     """Let Claude read the page and find the posting and its questions, whatever the site."""
     try:
@@ -524,19 +540,7 @@ def _read_with_claude(job: FetchedJob, soup: BeautifulSoup, url: str, reader) ->
     # Prefer the employer's own structured description when the page has one; else Claude's cleaned copy.
     if not getattr(job, "_has_jsonld", False) and len(got.get("posting_text", "")) > 150:
         job.posting_text = got["posting_text"]
-    job.questions = _dedupe(
-        [
-            Question(
-                label=q["label"],
-                required=bool(q.get("required")),
-                options=list(q.get("options") or []),
-                kind="eeo" if q.get("kind") == "eeo" else "custom",
-                max_length=q.get("max_length"),
-            )
-            for q in got.get("questions", [])
-            if q.get("label")
-        ]
-    )
+    job.questions = questions_from_reading(got)
     job.questions_found = bool(job.questions)
     if job.questions:
         job.message = "Claude read this page to find the questions. Give them a quick check against the real application."

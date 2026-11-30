@@ -176,6 +176,36 @@ def fetch_job(payload: dict = Body(...)):
     return fetcher.fetch_job(url, detect_ats(url), reader=_page_reader()).to_dict()
 
 
+@app.post("/api/read-pasted")
+def read_pasted(payload: dict = Body(...)):
+    """She copied a whole job page (e.g. from Indeed) and pasted it. Claude picks out the details."""
+    text = (payload.get("text") or "").strip()
+    url = (payload.get("url") or "").strip()
+    if len(text) < 100:
+        raise HTTPException(400, "That's too short to be a job page. On the listing, press Cmd+A then Cmd+C, and paste here.")
+    if not ai.get_api_key():
+        return {
+            "ats": detect_ats(url), "company": "", "title": "", "location": "",
+            "posting_text": text, "questions_text": "", "question_count": 0, "questions_found": False,
+            "source": "pasted",
+            "message": "Saved the text as the job description. Add an API key in Settings and Claude will pick out the company, title and questions for you.",
+        }
+    got = ai.read_job_page(url or "(pasted by the candidate)", "PAGE TEXT (copied from the page by the candidate):\n" + text[:80000])
+    if not got.get("is_job_posting"):
+        raise HTTPException(400, "That doesn't look like a job posting. Copy the whole listing page and try again.")
+    job = fetcher.FetchedJob(
+        ats=detect_ats(url), company=got.get("company", ""), title=got.get("title", ""),
+        location=got.get("location", ""), posting_text=got.get("posting_text") or text, source="Claude",
+    )
+    job.questions = fetcher.questions_from_reading(got)
+    job.questions_found = bool(job.questions)
+    job.message = (
+        "Claude read the page you pasted. Give the questions a quick check against the real application."
+        if job.questions else got.get("questions_note") or "No application questions were in the pasted page. If the application asks its own, paste them in later."
+    )
+    return job.to_dict()
+
+
 @app.post("/api/jobs/{job_id}/refetch")
 def refetch_job(job_id: int):
     """Re-read the link and update the posting and questions. Existing drafts are kept."""

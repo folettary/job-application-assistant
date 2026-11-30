@@ -36,7 +36,7 @@ function toast(msg, isError) {
   toast._t = setTimeout(() => (t.hidden = true), isError ? 6000 : 2500);
 }
 
-async function api(method, url, body, busyText) {
+async function api(method, url, body, busyText, opts = {}) {
   const busy = document.getElementById("busy");
   if (busyText) {
     document.getElementById("busy-text").textContent = busyText;
@@ -58,7 +58,7 @@ async function api(method, url, body, busyText) {
     }
     return data;
   } catch (e) {
-    toast(e.message, true);
+    if (!opts.quiet) toast(e.message, true);
     throw e;
   } finally {
     busy.hidden = true;
@@ -176,24 +176,37 @@ function openAddJob() {
     if (!form.url.value.trim()) return toast("Paste the job link first", true);
     let got;
     try {
-      got = await api("POST", "/api/fetch-job", { url: form.url.value }, "Reading the posting and its application form…");
+      got = await api("POST", "/api/fetch-job", { url: form.url.value }, "Reading the posting and its application form…", { quiet: true });
     } catch (e) {
       fill(fetchNote, h("div", { class: "notice warn" }, e.message));
       fetchNote.hidden = false;
-      details.hidden = false;
+      pasteBox.hidden = false;
       return;
     }
+    showResult(got);
+  };
+  const showResult = (got) => {
     for (const k of ["company", "title", "posting_text", "questions_text"]) if (got[k]) form[k].value = got[k];
     const by = got.source === "Claude" ? " (read by Claude)" : got.ats ? ` from ${got.ats}` : "";
-    const found = got.question_count
+    const found = got.source === "pasted" ? "Saved what you pasted." : got.question_count
       ? `Found the posting and ${got.question_count} application question${got.question_count > 1 ? "s" : ""}${by}.`
       : `Found the posting${by}.`;
     fill(fetchNote,
       h("div", { class: "notice" }, icon("check"), h("span", {}, found, " Have a look below, then save.")),
       got.message ? h("div", { class: "notice warn" }, got.message) : null);
     fetchNote.hidden = false;
+    pasteBox.hidden = true;
     details.hidden = false;
   };
+  const pasted = h("textarea", { class: "tall", placeholder: "On the job listing, press Cmd+A then Cmd+C, then paste here with Cmd+V." });
+  const pasteBox = h("div", { class: "reveal", hidden: true },
+    h("label", {}, "Paste the whole job page"),
+    pasted,
+    h("div", { class: "actions end" }, h("button", { class: "primary", onclick: async () => {
+      const got = await api("POST", "/api/read-pasted", { text: pasted.value, url: form.url.value }, "Claude is reading the page you pasted…");
+      showResult(got);
+    } }, icon("sparkle"), "Read it")),
+  );
   const close = openModal(h("div", {},
     h("div", { class: "eyebrow" }, "New application"),
     h("h2", { class: "modal-title" }, "Which job caught your eye?"),
@@ -202,8 +215,13 @@ function openAddJob() {
       (form.url = h("input", { type: "url", class: "big-input", placeholder: "https://jobs.lever.co/…", onkeydown: (e) => e.key === "Enter" && doFetch() })),
       h("button", { class: "primary", onclick: doFetch }, icon("sparkle"), "Fetch"),
     ),
-    h("button", { class: "link", style: "margin-top:8px", onclick: () => { details.hidden = false; form.company.focus(); } }, "No link? Enter it by hand"),
+    h("div", { class: "row", style: "margin-top:8px; gap:4px" },
+      h("button", { class: "link", onclick: () => { pasteBox.hidden = false; details.hidden = true; pasted.focus(); } }, "Site won't load? Paste the whole page"),
+      h("span", { class: "muted" }, "·"),
+      h("button", { class: "link", onclick: () => { pasteBox.hidden = true; details.hidden = false; form.company.focus(); } }, "Enter it by hand"),
+    ),
     fetchNote,
+    pasteBox,
     h("div", {}, details),
   ));
   fill(details,

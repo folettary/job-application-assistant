@@ -214,3 +214,24 @@ def test_refusal_is_reported(monkeypatch):
     monkeypatch.setattr(ai, "_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=FakeBetaMessages())))
     with pytest.raises(ai.AIError):
         ai._call("claude-opus-5-5", "sys", "hi", CoverLetter, effort="high")
+
+
+def test_read_pasted_page(client, monkeypatch):
+    page = "Indeed\nCare Coordinator\nUmbrella Health - Austin, TX\nFull job description\n" + "Coordinate patient care. " * 20
+    # Without a key: the text is kept as the description
+    monkeypatch.setattr(ai, "get_api_key", lambda: None)
+    got = client.post("/api/read-pasted", json={"text": page, "url": "https://www.indeed.com/viewjob?jk=1"}).json()
+    assert got["posting_text"] == page.strip() and got["source"] == "pasted"
+
+    # With a key: Claude picks out the details and questions
+    monkeypatch.setattr(ai, "get_api_key", lambda: "k")
+    monkeypatch.setattr(ai, "read_job_page", lambda url, digest: {
+        "is_job_posting": True, "company": "Umbrella Health", "title": "Care Coordinator", "location": "Austin, TX",
+        "posting_text": "Coordinate patient care.",
+        "questions": [{"label": "Do you have a valid driver's license?", "required": True, "options": ["Yes", "No"]}],
+    })
+    got = client.post("/api/read-pasted", json={"text": page}).json()
+    assert got["company"] == "Umbrella Health" and got["source"] == "Claude"
+    assert got["questions_text"] == "Do you have a valid driver's license?  [Options: Yes / No]  [Required]"
+
+    assert client.post("/api/read-pasted", json={"text": "too short"}).status_code == 400

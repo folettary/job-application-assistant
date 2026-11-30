@@ -29,7 +29,9 @@ Runs locally on a Mac; all data stays in `data/assistant.db` on that Mac.
    - Greenhouse, Lever, Ashby: the posting and every custom application question are pulled in.
    - Workday, iCIMS: the posting is pulled in where possible; their questions only appear after
      signing in to that employer's portal, so she pastes them in when she gets there.
-   - Other sites: the app reads the page and picks up any form questions it finds. Otherwise paste.
+   - Any other site: Claude reads the page and picks out the posting and its questions (needs the API key).
+   - Indeed, LinkedIn and other job boards block apps: press Cmd+A, Cmd+C on the listing and use
+     "Paste the whole page", or follow the listing's "Apply on company site" link.
 4. For each job: **Overview** shows how she fits and any gaps. **Resume**, **Cover letter** and
    **Form answers** each get a draft that she edits directly or asks Claude to revise.
    - Every resume bullet shows which profile accomplishment it came from.
