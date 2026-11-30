@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -150,3 +152,37 @@ class FormAnswer(BaseModel):
 
 class FormAnswers(BaseModel):
     answers: list[FormAnswer]
+
+
+# ---------- Reading an arbitrary job page ----------
+
+
+class PageQuestion(BaseModel):
+    label: str = Field(description="The question exactly as worded on the page")
+    required: bool = False
+    options: list[str] = Field(default_factory=list, description="Answer choices, if the question offers fixed choices")
+    kind: Literal["custom", "eeo"] = Field(
+        default="custom", description="'eeo' for voluntary demographic questions (gender, race, veteran, disability)"
+    )
+    max_length: int | None = Field(default=None, description="Character limit if the page states one")
+
+
+class PageReading(BaseModel):
+    is_job_posting: bool = Field(description="False if this page is not a specific job posting or application")
+    company: str = ""
+    title: str = ""
+    location: str = ""
+    posting_text: str = Field(
+        default="",
+        description="The complete job description copied faithfully as plain text (headings and bullets kept), "
+        "without site navigation, cookie banners or footer boilerplate",
+    )
+    questions: list[PageQuestion] = Field(
+        default_factory=list,
+        description="Questions this application asks that the candidate must answer, in page order",
+    )
+    questions_note: str = Field(
+        default="",
+        description="If the page says the application has questions but does not list them (e.g. shown only after "
+        "signing in), one short sentence telling the candidate that and to paste them in when she reaches them. Else empty.",
+    )

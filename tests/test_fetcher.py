@@ -183,3 +183,79 @@ def test_generic_skips_site_chrome_forms_and_boilerplate():
     t = httpx.MockTransport(lambda r: httpx.Response(200, text=page))
     job = fetcher.fetch_job("https://umbrella.example.com/jobs/9", "", t).to_dict()
     assert job["questions_text"] == "What draws you to patient care?"
+
+
+# ---------- Claude page reading ----------
+
+QUESTIONS_TAB = """<html><head><title>Analyst | City of Springfield</title></head><body>
+<form id="cookieForm"><label>I accept the Privacy Policy</label><input type="checkbox"></form>
+<main><h1>Analyst</h1><p>Analyze city budgets and present findings to council. """ + ("Details. " * 40) + """</p></main>
+<div id="questions" style="display:none"><ol><li>Do you have a BA? Yes / No</li><li>Describe your budget experience.</li></ol></div>
+<form id="apply"><label for="q1">Years of experience</label><select id="q1" required><option>0-2</option><option>3+</option></select>
+<label for="em">Email</label><input id="em" name="email"></form>
+</body></html>"""
+
+
+def _page(_r):
+    return httpx.Response(200, text=QUESTIONS_TAB)
+
+
+def test_digest_includes_hidden_tabs_and_controls_not_chrome():
+    from bs4 import BeautifulSoup
+
+    d = fetcher.page_digest(BeautifulSoup(QUESTIONS_TAB, "html.parser"))
+    assert "Describe your budget experience." in d
+    assert "[select] Years of experience  options: 0-2 / 3+  (required)" in d
+    assert "FORM CONTROLS" in d and "Privacy Policy" not in d.split("PAGE TEXT")[0]
+
+
+def test_claude_reads_unfamiliar_page():
+    seen = {}
+
+    def reader(url, digest):
+        seen["digest"] = digest
+        return {
+            "is_job_posting": True, "company": "City of Springfield", "title": "Analyst", "location": "",
+            "posting_text": "Analyze city budgets and present findings to council. " * 5,
+            "questions": [
+                {"label": "Do you have a BA?", "required": True, "options": ["Yes", "No"], "kind": "custom"},
+                {"label": "Describe your budget experience.", "required": True, "options": [], "kind": "custom"},
+                {"label": "Email", "required": True},  # a contact field slipping through is still filtered
+            ],
+            "questions_note": "",
+        }
+
+    job = fetcher.fetch_job("https://springfield.example.gov/jobs/1", "", httpx.MockTransport(_page), reader).to_dict()
+    assert "Describe your budget experience." in seen["digest"]
+    assert job["source"] == "Claude" and job["company"] == "City of Springfield"
+    assert job["questions_text"].splitlines() == [
+        "Do you have a BA?  [Options: Yes / No]  [Required]",
+        "Describe your budget experience.  [Required]",
+    ]
+    assert "quick check" in job["message"]
+
+
+def test_known_systems_skip_claude():
+    def reader(*_a):
+        raise AssertionError("should not be called for Greenhouse")
+
+    job = fetcher.fetch_job("https://job-boards.greenhouse.io/globex/jobs/123", "Greenhouse", T, reader).to_dict()
+    assert job["source"] == "site data"
+
+
+def test_claude_failure_falls_back_to_scan():
+    def reader(*_a):
+        raise RuntimeError("no key")
+
+    job = fetcher.fetch_job("https://springfield.example.gov/jobs/1", "", httpx.MockTransport(_page), reader).to_dict()
+    assert job["source"] == "page scan"
+    assert "Years of experience" in job["questions_text"]
+    assert "Privacy" not in job["questions_text"]
+
+
+def test_not_a_job_page():
+    job = fetcher.fetch_job(
+        "https://springfield.example.gov/jobs/1", "", httpx.MockTransport(_page),
+        lambda *_a: {"is_job_posting": False},
+    ).to_dict()
+    assert "doesn't look like a job posting" in job["message"]

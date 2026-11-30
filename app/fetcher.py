@@ -68,6 +68,7 @@ class FetchedJob:
     questions: list[Question] = field(default_factory=list)
     questions_found: bool = False
     message: str = ""
+    source: str = "site data"  # site data | Claude | page scan
 
     def to_dict(self) -> dict:
         return {
@@ -80,6 +81,7 @@ class FetchedJob:
             "question_count": len(self.questions),
             "questions_found": self.questions_found,
             "message": self.message,
+            "source": self.source,
         }
 
 
@@ -386,7 +388,7 @@ def _is_site_chrome_form(form) -> bool:
     return any(w in marker for w in ("login", "signin", "sign-in", "search", "newsletter", "subscribe", "alert"))
 
 
-def fetch_generic(client: httpx.Client, url: str, ats: str) -> FetchedJob:
+def fetch_generic(client: httpx.Client, url: str, ats: str, reader=None) -> FetchedJob:
     target = url
     if ats == "iCIMS" and "in_iframe=1" not in url:
         target = url + ("&" if "?" in url else "?") + "in_iframe=1"
@@ -404,7 +406,16 @@ def fetch_generic(client: httpx.Client, url: str, ats: str) -> FetchedJob:
             pass
 
     soup = BeautifulSoup(page, "html.parser")
-    job = FetchedJob(ats=ats)
+    job = _scan_page(soup, ats)
+    if reader is not None:
+        _read_with_claude(job, soup, url, reader)
+    return job
+
+
+def _scan_page(soup: BeautifulSoup, ats: str) -> FetchedJob:
+    """Rule-based reading, used when Claude isn't available (no API key) or as a base for it."""
+    job = FetchedJob(ats=ats, source="page scan")
+    has_jsonld = False
 
     # schema.org JobPosting is common on career sites.
     for script in soup.find_all("script", type="application/ld+json"):
@@ -419,6 +430,7 @@ def fetch_generic(client: httpx.Client, url: str, ats: str) -> FetchedJob:
                 org = item.get("hiringOrganization") or {}
                 job.company = org.get("name", "") if isinstance(org, dict) else ""
                 job.posting_text = html_to_text(item.get("description", ""))
+                has_jsonld = bool(job.posting_text)
                 break
 
     if not job.posting_text:
@@ -456,13 +468,92 @@ def fetch_generic(client: httpx.Client, url: str, ats: str) -> FetchedJob:
         job.message = f"{ats} shows its application questions after you sign in. Paste them into Application questions when you reach them."
     elif not job.questions:
         job.message = "No application form was found on this page. If the application has its own questions, paste them in."
+    job._has_jsonld = has_jsonld  # type: ignore[attr-defined]
     return job
+
+
+def page_digest(soup: BeautifulSoup, limit: int = 80000) -> str:
+    """Everything a reader needs: the page's text (hidden tabs included) and its form controls."""
+    soup = BeautifulSoup(str(soup), "html.parser")  # work on a copy
+    parts = []
+    title = soup.title.get_text(strip=True) if soup.title else ""
+    if title:
+        parts.append(f"PAGE TITLE: {title}")
+    for script in soup.find_all("script", type="application/ld+json"):
+        if script.string and "JobPosting" in script.string:
+            parts.append("STRUCTURED JOB DATA (JSON-LD):\n" + script.string.strip()[:15000])
+    controls = []
+    for form in soup.find_all("form"):
+        if _is_site_chrome_form(form):
+            continue
+        for el in form.find_all(["input", "select", "textarea"]):
+            kind = el.get("type", el.name)
+            if kind in ("hidden", "submit", "button", "password"):
+                continue
+            label = ""
+            if el.get("id"):
+                lab = form.find("label", attrs={"for": el["id"]})
+                label = lab.get_text(" ", strip=True) if lab else ""
+            label = label or el.get("aria-label") or el.get("placeholder") or el.get("name") or ""
+            opts = [o.get_text(" ", strip=True) for o in el.find_all("option")] if el.name == "select" else []
+            line = f"- [{kind}] {label}" + (f"  options: {' / '.join(o for o in opts if o)}" if opts else "")
+            if el.has_attr("required") or el.get("aria-required") == "true":
+                line += "  (required)"
+            controls.append(line)
+    if controls:
+        parts.append("FORM CONTROLS:\n" + "\n".join(controls[:300]))
+    body = soup.body or soup
+    parts.append("PAGE TEXT (includes content of hidden tabs):\n" + html_to_text(str(body)))
+    return "\n\n".join(parts)[:limit]
+
+
+def _read_with_claude(job: FetchedJob, soup: BeautifulSoup, url: str, reader) -> None:
+    """Let Claude read the page and find the posting and its questions, whatever the site."""
+    try:
+        got = reader(url, page_digest(soup))
+    except Exception as e:  # AI unavailable or failed: keep the rule-based result
+        job.message = (job.message + " " if job.message else "") + f"(Claude couldn't read this page: {e})"
+        return
+    if not got.get("is_job_posting"):
+        job.message = "This page doesn't look like a job posting. Check the link, or paste the job description by hand."
+        return
+    job.source = "Claude"
+    for k in ("company", "title", "location"):
+        if got.get(k):
+            setattr(job, k, got[k])
+    # Prefer the employer's own structured description when the page has one; else Claude's cleaned copy.
+    if not getattr(job, "_has_jsonld", False) and len(got.get("posting_text", "")) > 150:
+        job.posting_text = got["posting_text"]
+    job.questions = _dedupe(
+        [
+            Question(
+                label=q["label"],
+                required=bool(q.get("required")),
+                options=list(q.get("options") or []),
+                kind="eeo" if q.get("kind") == "eeo" else "custom",
+                max_length=q.get("max_length"),
+            )
+            for q in got.get("questions", [])
+            if q.get("label")
+        ]
+    )
+    job.questions_found = bool(job.questions)
+    if job.questions:
+        job.message = "Claude read this page to find the questions. Give them a quick check against the real application."
+    else:
+        job.message = got.get("questions_note") or (
+            "No application questions are listed on this page. If the application asks its own questions, paste them in."
+        )
+
+
 
 
 # ---------- entry point ----------
 
 
-def fetch_job(url: str, ats: str, transport: httpx.BaseTransport | None = None) -> FetchedJob:
+def fetch_job(url: str, ats: str, transport: httpx.BaseTransport | None = None, reader=None) -> FetchedJob:
+    """Known systems are read from their own data (exact and free). Any other page is read by
+    Claude when `reader` is given, else by a rule-based scan."""
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         raise FetchError("Paste the full job link, starting with https://")
@@ -480,4 +571,4 @@ def fetch_job(url: str, ats: str, transport: httpx.BaseTransport | None = None) 
                 pass  # fall through to the page itself
         if ids := _workday_ids(url):
             return fetch_workday(client, *ids)
-        return fetch_generic(client, url, ats)
+        return fetch_generic(client, url, ats, reader)

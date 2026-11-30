@@ -184,9 +184,10 @@ function openAddJob() {
       return;
     }
     for (const k of ["company", "title", "posting_text", "questions_text"]) if (got[k]) form[k].value = got[k];
+    const by = got.source === "Claude" ? " (read by Claude)" : got.ats ? ` from ${got.ats}` : "";
     const found = got.question_count
-      ? `Found the posting and ${got.question_count} application question${got.question_count > 1 ? "s" : ""}${got.ats ? ` from ${got.ats}` : ""}.`
-      : `Found the posting${got.ats ? ` on ${got.ats}` : ""}.`;
+      ? `Found the posting and ${got.question_count} application question${got.question_count > 1 ? "s" : ""}${by}.`
+      : `Found the posting${by}.`;
     fill(fetchNote,
       h("div", { class: "notice" }, icon("check"), h("span", {}, found, " Have a look below, then save.")),
       got.message ? h("div", { class: "notice warn" }, got.message) : null);

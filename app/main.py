@@ -164,18 +164,23 @@ def create_job(payload: dict = Body(...)):
     return {"id": job_id}
 
 
+def _page_reader():
+    """Claude reads unfamiliar job pages when an API key is set; otherwise a rule-based scan is used."""
+    return ai.read_job_page if ai.get_api_key() else None
+
+
 @app.post("/api/fetch-job")
 def fetch_job(payload: dict = Body(...)):
     """Read a job link: posting text plus the application's own questions where the system exposes them."""
     url = payload.get("url", "")
-    return fetcher.fetch_job(url, detect_ats(url)).to_dict()
+    return fetcher.fetch_job(url, detect_ats(url), reader=_page_reader()).to_dict()
 
 
 @app.post("/api/jobs/{job_id}/refetch")
 def refetch_job(job_id: int):
     """Re-read the link and update the posting and questions. Existing drafts are kept."""
     job = _job_or_404(job_id)
-    got = fetcher.fetch_job(job["url"], job["ats"] or detect_ats(job["url"])).to_dict()
+    got = fetcher.fetch_job(job["url"], job["ats"] or detect_ats(job["url"]), reader=_page_reader()).to_dict()
     fields = {"ats": got["ats"] or job["ats"]}
     if got["posting_text"]:
         fields["posting_text"] = got["posting_text"]
