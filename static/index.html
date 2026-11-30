@@ -3,23 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Application Assistant</title>
+  <title>Tailor</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%235b4b8a'/%3E%3Cpath d='M10 11h12M16 11v12' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">Application<br>Assistant</div>
+    <a class="brand" href="#/jobs">
+      <span class="brand-mark">T</span>
+      <span><span class="brand-name">Tailor</span><span class="brand-tag">applications, made to fit</span></span>
+    </a>
     <nav>
-      <a href="#/jobs" data-nav="jobs">Jobs</a>
-      <a href="#/profile" data-nav="profile">My profile</a>
-      <a href="#/answers" data-nav="answers">Answer bank</a>
-      <a href="#/settings" data-nav="settings">Settings</a>
+      <a href="#/jobs" data-nav="jobs">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="10" rx="2"/><path d="M7.5 6V4.8A1.3 1.3 0 018.8 3.5h2.4a1.3 1.3 0 011.3 1.3V6"/></svg>
+        Jobs
+      </a>
+      <a href="#/profile" data-nav="profile">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="7" r="3.2"/><path d="M3.8 16.5c1-3 3.4-4.5 6.2-4.5s5.2 1.5 6.2 4.5"/></svg>
+        My profile
+      </a>
+      <a href="#/answers" data-nav="answers">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5h12v8.5H9l-3.5 3v-3H4z"/></svg>
+        Answer bank
+      </a>
+      <a href="#/settings" data-nav="settings">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h7M15 6h1M4 14h1M9 14h7"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>
+        Settings
+      </a>
     </nav>
-    <p class="sidebar-note">Everything stays on this Mac. Nothing is sent to an employer by this app.</p>
+    <p class="sidebar-note">Private to this Mac. Nothing is ever sent to an employer without you.</p>
   </aside>
   <main id="main"></main>
   <div id="toast" class="toast" hidden></div>
-  <div id="busy" class="busy" hidden><div class="busy-box"><div class="spinner"></div><span id="busy-text">Working...</span></div></div>
+  <div id="busy" class="busy" hidden><div class="busy-box"><div class="spinner"></div><span id="busy-text">Working…</span></div></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

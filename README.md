@@ -1,4 +1,4 @@
-# Application Assistant
+# Tailor: application assistant
 
 A private, single-user app for a deliberate job search. She keeps one detailed profile, and for each
 job she picks the app drafts a tailored resume, cover letter and answers to that application's own

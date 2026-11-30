@@ -106,7 +106,7 @@ async function route() {
   for (const [re, fn] of routes) {
     const m = hash.match(re);
     if (m) {
-      fill(main, h("p", { class: "muted" }, "Loading..."));
+      fill(main, h("p", { class: "muted" }, "Loading…"));
       try { await fn(...m.slice(1)); } catch (e) { fill(main, h("p", { class: "muted" }, e.message)); }
       return;
     }
@@ -117,72 +117,178 @@ window.addEventListener("hashchange", route);
 
 // ---------- Jobs list ----------
 
-async function renderJobs() {
-  const [{ jobs }, settings, { profile }] = await Promise.all([api("GET", "/api/jobs"), api("GET", "/api/settings"), api("GET", "/api/profile")]);
-  const setup = [];
-  if (!settings.has_api_key) setup.push(h("div", { class: "notice warn" }, "First, add your Anthropic API key on ", h("a", { href: "#/settings" }, "Settings"), "."));
-  if (!profile.experiences?.length) setup.push(h("div", { class: "notice warn" }, "Next, import your resume on ", h("a", { href: "#/profile" }, "My profile"), " so drafts have something to work from."));
+const STATUS_LABELS = {
+  saved: "Saved", drafting: "Drafting", ready: "Ready to send", applied: "Applied",
+  interviewing: "Interviewing", offer: "Offer", rejected: "Not selected", withdrawn: "Withdrawn",
+};
+const STATUS_GROUP = {
+  saved: "progress", drafting: "progress", ready: "ready", applied: "applied",
+  interviewing: "applied", offer: "applied", rejected: "closed", withdrawn: "closed",
+};
+const statusChip = (s) => h("span", { class: `chip chip-${STATUS_GROUP[s] || "progress"} chip-${s}` }, STATUS_LABELS[s] || s);
 
+function relTime(iso) {
+  if (!iso) return "";
+  const mins = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hr${hrs > 1 ? "s" : ""} ago`;
+  const days = Math.round(hrs / 24);
+  if (days < 7) return `${days} day${days > 1 ? "s" : ""} ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function avatar(name, big) {
+  const label = (name || "?").trim();
+  let hash = 0;
+  for (const ch of label) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return h("div", { class: "avatar" + (big ? " big" : ""), style: `--hue:${hash % 360}` }, label[0].toUpperCase());
+}
+
+const ICONS = {
+  check: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10.5l3.2 3.2L15 7"/></svg>',
+  plus: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg>',
+  link: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h5v5M16 4l-7 7M14 11v4a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h4"/></svg>',
+  sparkle: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 2l1.6 4.8L16.5 8.5l-4.9 1.7L10 15l-1.6-4.8L3.5 8.5l4.9-1.7zM15.5 13l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>',
+};
+const icon = (name, cls) => {
+  const span = h("span", { class: "icon " + (cls || "") });
+  span.innerHTML = ICONS[name];
+  return span;
+};
+
+function openModal(content, onClose) {
+  const close = () => { overlay.classList.add("closing"); setTimeout(() => overlay.remove(), 160); document.removeEventListener("keydown", esc); onClose && onClose(); };
+  const esc = (e) => e.key === "Escape" && close();
+  const overlay = h("div", { class: "modal-overlay", onmousedown: (e) => e.target === overlay && close() },
+    h("div", { class: "modal" }, h("button", { class: "modal-x", "aria-label": "Close", onclick: close }, "×"), content));
+  document.addEventListener("keydown", esc);
+  document.body.append(overlay);
+  return close;
+}
+
+function openAddJob() {
   const form = {};
   const fetchNote = h("div", { hidden: true });
+  const details = h("div", { class: "reveal", hidden: true });
   const doFetch = async () => {
     if (!form.url.value.trim()) return toast("Paste the job link first", true);
-    const got = await api("POST", "/api/fetch-job", { url: form.url.value }, "Reading the job posting and its application form...");
+    const got = await api("POST", "/api/fetch-job", { url: form.url.value }, "Reading the posting and its application form…");
     for (const k of ["company", "title", "posting_text", "questions_text"]) if (got[k]) form[k].value = got[k];
     const found = got.question_count
-      ? `Found the posting and ${got.question_count} application question(s) from ${got.ats || "the page"}. Review below, then save.`
-      : `Found the posting${got.ats ? ` (${got.ats})` : ""}.`;
-    fill(fetchNote, 
-      h("div", { class: "notice" }, found),
-      got.message ? h("div", { class: "notice warn" }, got.message) : null,
-    );
+      ? `Found the posting and ${got.question_count} application question${got.question_count > 1 ? "s" : ""}${got.ats ? ` from ${got.ats}` : ""}.`
+      : `Found the posting${got.ats ? ` on ${got.ats}` : ""}.`;
+    fill(fetchNote,
+      h("div", { class: "notice" }, icon("check"), h("span", {}, found, " Have a look below, then save.")),
+      got.message ? h("div", { class: "notice warn" }, got.message) : null);
     fetchNote.hidden = false;
+    details.hidden = false;
   };
-  const addPanel = h("div", { class: "panel", hidden: true },
-    h("h3", {}, "Add a job you want to apply for"),
-    h("label", {}, "Job link: the posting or its application page"),
-    h("div", { class: "row" },
-      h("div", { class: "grow" }, (form.url = h("input", { type: "url", placeholder: "https://...", onkeydown: (e) => e.key === "Enter" && doFetch() }))),
-      h("button", { class: "primary", onclick: doFetch }, "Fetch posting & questions"),
+  const close = openModal(h("div", {},
+    h("div", { class: "eyebrow" }, "New application"),
+    h("h2", { class: "modal-title" }, "Which job caught your eye?"),
+    h("p", { class: "sub" }, "Paste the link and I'll pull in the posting and the questions its application asks."),
+    h("div", { class: "url-row" },
+      (form.url = h("input", { type: "url", class: "big-input", placeholder: "https://jobs.lever.co/…", onkeydown: (e) => e.key === "Enter" && doFetch() })),
+      h("button", { class: "primary", onclick: doFetch }, icon("sparkle"), "Fetch"),
     ),
+    h("button", { class: "link", style: "margin-top:8px", onclick: () => { details.hidden = false; form.company.focus(); } }, "No link? Enter it by hand"),
     fetchNote,
+    h("div", {}, details),
+  ));
+  fill(details,
     h("div", { class: "grid2" },
       h("div", {}, h("label", {}, "Company"), (form.company = h("input", { type: "text" }))),
       h("div", {}, h("label", {}, "Job title"), (form.title = h("input", { type: "text" }))),
     ),
-    h("label", {}, "Job posting (filled in by Fetch, or paste the full description)"),
-    (form.posting_text = h("textarea", { class: "tall" })),
-    h("label", {}, "This application's questions, one per line (filled in by Fetch where the site allows; otherwise paste them)"),
-    (form.questions_text = h("textarea", { class: "tall" })),
-    h("div", { class: "actions" },
+    h("label", {}, "Job description"),
+    (form.posting_text = h("textarea", { class: "tall", placeholder: "Paste the full job description" })),
+    h("label", {}, "Application questions, one per line"),
+    (form.questions_text = h("textarea", { placeholder: "Paste any questions the application asks. You can add these later too." })),
+    h("div", { class: "actions end" },
+      h("button", { class: "ghost", onclick: () => close() }, "Cancel"),
       h("button", { class: "primary", onclick: async () => {
         const payload = Object.fromEntries(Object.entries(form).map(([k, el]) => [k, el.value]));
         const { id } = await api("POST", "/api/jobs", payload);
+        close();
         location.hash = `#/job/${id}`;
       } }, "Save job"),
-      h("button", { onclick: () => (addPanel.hidden = true) }, "Cancel"),
     ),
   );
+  setTimeout(() => form.url.focus(), 50);
+}
 
-  const list = jobs.length
-    ? jobs.map((j) => h("div", { class: "panel job-card", onclick: () => (location.hash = `#/job/${j.id}`) },
-        h("div", {},
-          h("div", { style: "font-weight:600" }, j.title || "Untitled role", j.company ? ` at ${j.company}` : ""),
-          h("div", { class: "muted", style: "font-size:13px" }, [j.ats, "Updated " + fmtDate(j.updated_at)].filter(Boolean).join(" · ")),
-        ),
+let jobsFilter = "all";
+
+async function renderJobs() {
+  const [{ jobs }, settings, { profile }, { items: bank }] = await Promise.all([
+    api("GET", "/api/jobs"), api("GET", "/api/settings"), api("GET", "/api/profile"), api("GET", "/api/answer-bank"),
+  ]);
+  const first = (profile.name || "").split(" ")[0];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
+  const steps = [
+    { done: !!profile.experiences?.length, label: "Build your profile", hint: "Import your resume, then add anything it missed.", href: "#/profile" },
+    { done: bank.some((b) => b.answer.trim()), label: "Fill in your standard answers", hint: "Sponsorship, salary, start date and the like.", href: "#/answers" },
+    { done: settings.has_api_key, label: "Connect Claude", hint: "Add an API key so drafting can start.", href: "#/settings" },
+    { done: jobs.length > 0, label: "Add your first job", hint: "Paste a link to a role you're excited about.", action: openAddJob },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  const onboarding = doneCount < steps.length
+    ? h("div", { class: "card onboarding" },
         h("div", { class: "row" },
-          ...["resume", "cover_letter", "answers"].map((k) => h("span", { class: "pill " + (j.draft_status[k] || ""), title: k.replace("_", " ") }, { resume: "Resume", cover_letter: "Letter", answers: "Answers" }[k])),
-          h("span", { class: "pill" }, j.status),
+          h("div", { class: "grow" }, h("div", { class: "eyebrow" }, "Getting started"), h("h3", { class: "serif", style: "margin:2px 0 0" }, `${doneCount} of ${steps.length} done`)),
+          h("div", { class: "meter" }, h("div", { style: `width:${(doneCount / steps.length) * 100}%` })),
         ),
-      ))
-    : [h("p", { class: "muted" }, "No jobs yet. Add the first one you're interested in.")];
+        h("div", { class: "steps" }, steps.map((s, i) => h("a", {
+          class: "step" + (s.done ? " done" : ""), href: s.href || "javascript:void 0",
+          onclick: s.action ? (e) => { e.preventDefault(); s.action(); } : null,
+        }, h("span", { class: "step-dot" }, s.done ? icon("check") : String(i + 1)), h("span", {}, h("strong", {}, s.label), h("small", {}, s.hint))))),
+      )
+    : null;
 
-  fill(main, 
-    h("div", { class: "row" },
-      h("div", { class: "grow" }, h("h1", {}, "Jobs"), h("p", { class: "sub" }, "Each job gets its own tailored resume, cover letter and form answers. You approve every piece.")),
-      h("button", { class: "primary", onclick: () => { addPanel.hidden = false; form.url.focus(); } }, "+ Add job"),
+  const counts = { progress: 0, ready: 0, applied: 0, closed: 0 };
+  for (const j of jobs) counts[STATUS_GROUP[j.status] || "progress"]++;
+  const filters = [["all", "All", jobs.length], ["progress", "In progress", counts.progress], ["ready", "Ready to send", counts.ready], ["applied", "Applied", counts.applied], ["closed", "Closed", counts.closed]];
+  const visible = jobs.filter((j) => jobsFilter === "all" || STATUS_GROUP[j.status] === jobsFilter);
+
+  const progress = (j) => {
+    const parts = [["resume", "Resume"], ["cover_letter", "Letter"], ["answers", "Answers"]];
+    return h("div", { class: "progress" }, parts.map(([k, label]) => h("span", { class: "seg " + (j.draft_status[k] || "none"), title: `${label}: ${j.draft_status[k] === "approved" ? "approved" : j.draft_status[k] === "draft" ? "needs review" : "not started"}` }, label)));
+  };
+
+  const list = visible.length
+    ? h("div", { class: "job-list" }, visible.map((j, i) => h("a", { class: "job-card", href: `#/job/${j.id}`, style: `animation-delay:${i * 30}ms` },
+        avatar(j.company || j.title),
+        h("div", { class: "job-main" },
+          h("div", { class: "job-title" }, j.title || "Untitled role"),
+          h("div", { class: "job-meta" }, [j.company, j.ats, `updated ${relTime(j.updated_at)}`].filter(Boolean).join("  ·  ")),
+        ),
+        progress(j),
+        statusChip(j.status),
+      )))
+    : h("div", { class: "empty" },
+        h("div", { class: "empty-art" }, icon("sparkle")),
+        h("h3", { class: "serif" }, jobs.length ? "Nothing here yet" : "Your shortlist starts here"),
+        h("p", { class: "muted" }, jobs.length ? "No jobs with this status." : "Add a role you'd genuinely love. Each one gets its own tailored resume, letter and answers."),
+        jobs.length ? null : h("button", { class: "primary", onclick: openAddJob }, icon("plus"), "Add a job"));
+
+  fill(main,
+    h("header", { class: "page-head" },
+      h("div", { class: "grow" },
+        h("div", { class: "eyebrow" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })),
+        h("h1", {}, first ? `${greeting}, ${first}.` : `${greeting}.`),
+        h("p", { class: "sub" }, "Thoughtful applications, one great fit at a time."),
+      ),
+      h("button", { class: "primary", onclick: openAddJob }, icon("plus"), "Add job"),
     ),
-    ...setup, addPanel, ...list,
+    onboarding,
+    jobs.length ? h("div", { class: "filters" }, filters.map(([k, label, n]) => h("button", {
+      class: "filter" + (jobsFilter === k ? " active" : ""), onclick: () => { jobsFilter = k; renderJobs(); },
+    }, label, h("span", { class: "count" }, n)))) : null,
+    list,
   );
 }
 
@@ -204,36 +310,47 @@ function setJobData(data) {
 
 function drawJob() {
   const { job, drafts, statuses, tab } = jobState;
-  const tabs = [["overview", "Overview"], ["resume", "Resume"], ["cover_letter", "Cover letter"], ["answers", "Form answers"], ["packet", "Apply"]];
-  const tabBar = h("div", { class: "tabs" },
-    tabs.map(([k, label]) => h("button", {
-      class: tab === k ? "active" : "",
-      onclick: () => {
-        if (dirty && !confirm("You have unsaved changes. Switch tabs without saving?")) return;
-        dirty = false;
-        jobState.tab = k;
-        history.replaceState(null, "", `#/job/${job.id}/${k}`);
-        lastHash = location.hash;
-        drawJob();
-      },
-    }, label, drafts[k] ? h("span", { style: "margin-left:6px" }, drafts[k].status === "approved" ? "✓" : "•") : null)),
+  const tabs = [["overview", "Overview"], ["resume", "Resume"], ["cover_letter", "Cover letter"], ["answers", "Questions"], ["packet", "Apply"]];
+  const stateOf = (k) => {
+    if (k === "overview") return job.analysis ? "approved" : "";
+    if (k === "packet") return ["applied", "interviewing", "offer"].includes(job.status) ? "approved" : "";
+    return drafts[k]?.status || "";
+  };
+  const tabBar = h("nav", { class: "stepper" },
+    tabs.map(([k, label], i) => {
+      const st = stateOf(k);
+      return h("button", {
+        class: "stepper-item" + (tab === k ? " active" : "") + (st ? " " + st : ""),
+        onclick: () => {
+          if (dirty && !confirm("You have unsaved changes. Switch without saving?")) return;
+          dirty = false;
+          jobState.tab = k;
+          history.replaceState(null, "", `#/job/${job.id}/${k}`);
+          lastHash = location.hash;
+          drawJob();
+        },
+      }, h("span", { class: "stepper-dot" }, st === "approved" ? icon("check") : String(i + 1)), h("span", { class: "stepper-label" }, label));
+    }),
   );
 
-  const header = h("div", { class: "row" },
+  const statusSelect = h("select", { class: "status-select chip-" + (STATUS_GROUP[job.status] || "progress"), onchange: async (e) => setJobData(await api("PATCH", `/api/jobs/${job.id}`, { status: e.target.value })) },
+    statuses.map((s) => h("option", { value: s, selected: s === job.status }, STATUS_LABELS[s] || s)));
+
+  const header = h("header", { class: "job-head" },
+    avatar(job.company || job.title, true),
     h("div", { class: "grow" },
-      h("h1", {}, job.title || "Untitled role", job.company ? ` at ${job.company}` : ""),
-      h("p", { class: "sub" },
-        job.ats ? h("span", { class: "pill" }, job.ats) : null, " ",
-        job.url ? h("a", { href: job.url, target: "_blank", rel: "noopener" }, "Open posting") : null,
+      h("h1", {}, job.title || "Untitled role"),
+      h("div", { class: "job-meta" },
+        job.company ? h("span", {}, job.company) : null,
+        job.ats ? h("span", { class: "tag" }, job.ats) : null,
+        job.url ? h("a", { href: job.url, target: "_blank", rel: "noopener", class: "ext" }, "View posting", icon("link")) : null,
       ),
     ),
-    h("label", { style: "margin:0" }, "Status"),
-    h("select", { style: "width:auto", onchange: async (e) => setJobData(await api("PATCH", `/api/jobs/${job.id}`, { status: e.target.value })) },
-      statuses.map((s) => h("option", { value: s, selected: s === job.status }, s))),
+    statusSelect,
   );
 
   const body = { overview: drawOverview, resume: drawResume, cover_letter: drawCoverLetter, answers: drawAnswers, packet: drawPacket }[tab]();
-  fill(main, h("a", { href: "#/jobs", class: "muted" }, "← All jobs"), header, tabBar, body);
+  fill(main, h("a", { href: "#/jobs", class: "back" }, "← All jobs"), header, tabBar, h("div", { class: "fade-in" }, body));
 }
 
 function generateBar(kind, label) {
@@ -547,7 +664,7 @@ async function drawPacketAsync(container) {
 }
 
 function drawPacket() {
-  const c = h("div", {}, h("p", { class: "muted" }, "Loading..."));
+  const c = h("div", {}, h("p", { class: "muted" }, "Loading…"));
   drawPacketAsync(c).catch(() => {});
   return c;
 }
@@ -566,12 +683,20 @@ function drawProfile(profile, baseText, fromImport) {
   let nextId = Date.now() % 100000;
 
   // Import
-  const file = h("input", { type: "file", accept: ".pdf,.docx,.txt,.md" });
+  const file = h("input", { type: "file", accept: ".pdf,.docx,.txt,.md", hidden: true });
+  const dropText = h("span", {}, h("strong", {}, "Drop your resume here"), h("small", {}, "or click to choose a PDF or Word file"));
+  const showFile = () => { if (file.files[0]) fill(dropText, h("strong", {}, file.files[0].name), h("small", {}, "Ready to import. Click to choose a different file.")); };
+  file.addEventListener("change", showFile);
+  const drop = h("label", { class: "dropzone",
+    ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
+    ondragleave: () => drop.classList.remove("over"),
+    ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files.length) { file.files = e.dataTransfer.files; showFile(); } },
+  }, file, h("span", { class: "drop-icon" }, "↑"), dropText);
   const pasted = h("textarea", { placeholder: "...or paste your resume text here" });
   const importPanel = h("div", { class: "panel" },
     h("h3", { style: "margin-top:0" }, p.experiences.length ? "Re-import from a resume" : "Start by importing your current resume"),
     h("p", { class: "muted" }, "Claude reads it and fills in the profile below. Nothing is saved until you review it and click Save profile."),
-    file, h("div", { style: "margin-top:8px" }, pasted),
+    drop, h("div", { style: "margin-top:10px" }, pasted),
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: async () => {
       if (p.experiences.length && !confirm("This replaces the profile below with what's in the resume (you can still review before saving). Continue?")) return;
       const fd = new FormData();
@@ -638,7 +763,7 @@ function drawProfile(profile, baseText, fromImport) {
   const skills = h("textarea", { value: p.skills.join(", "), oninput: (e) => { p.skills = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); markDirty(); } });
 
   fill(main, 
-    h("h1", {}, "My profile"),
+    h("div", { class: "eyebrow" }, "Your story"), h("h1", {}, "My profile"),
     h("p", { class: "sub" }, "Your single source of truth. Every resume, letter and answer is built only from what's here, so the more you add, the better the drafts."),
     fromImport ? h("div", { class: "notice warn" }, "Imported from your resume. Check everything, add anything it missed, then click Save profile.") : null,
     importPanel,
@@ -685,7 +810,7 @@ async function renderAnswerBank() {
   }
   draw();
   fill(main, 
-    h("h1", {}, "Answer bank"),
+    h("div", { class: "eyebrow" }, "Say it once"), h("h1", {}, "Answer bank"),
     h("p", { class: "sub" }, "Standard answers for questions almost every application asks. Claude uses these word for word, so they stay consistent across applications. Leave one blank and Claude will flag it for you each time instead of guessing."),
     listEl,
     h("div", { class: "sticky-actions" }, h("button", { class: "primary", onclick: async () => {
@@ -702,7 +827,7 @@ async function renderSettings() {
   const s = await api("GET", "/api/settings");
   const key = h("input", { type: "password", placeholder: s.has_api_key ? `Saved (${s.api_key_hint}). Paste a new key to replace it.` : "sk-ant-..." });
   fill(main, 
-    h("h1", {}, "Settings"),
+    h("div", { class: "eyebrow" }, "Setup"), h("h1", {}, "Settings"),
     h("div", { class: "panel" },
       h("h3", { style: "margin-top:0" }, "Anthropic API key"),
       h("p", { class: "muted" }, "Create a key at console.anthropic.com under API Keys. It is stored only in this app's local database on this Mac."),
