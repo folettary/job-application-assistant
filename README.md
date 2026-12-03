@@ -59,3 +59,30 @@ python -m pytest
 
 Planned next: a Chrome extension that fills the open application form from the approved packet,
 one page at a time, never clicking submit.
+
+## Chrome extension: fill application forms
+
+The `extension` folder is a small Chrome extension that fills an application form with what she has approved in Tailor.
+
+**Install (once):**
+1. Open `chrome://extensions` in Chrome.
+2. Turn on **Developer mode** (top right).
+3. Click **Load unpacked** and choose the `extension` folder inside `~/StudioProjects/job-application-assistant`.
+4. Pin Tailor from the puzzle-piece menu so its icon stays in the toolbar.
+
+After a `git pull` that changes the extension, click the reload arrow on Tailor's card in `chrome://extensions`.
+
+**Use:** with Tailor running (`./run.sh`), open a job's application page and click the Tailor icon.
+- On a new posting: **Save this job to Tailor**.
+- After signing in or moving to a later page (Workday and similar): **Add questions from this page**, then draft answers in Tailor.
+- **Fill this page** shows every value it plans to use. Edit or untick anything, then fill. Filled fields get a purple outline.
+- **Attach Resume** puts the approved .docx into the upload box when the site allows it.
+
+**Rules built into the code:**
+- Only approved resume, letter and answers are used.
+- It never clicks Submit, Next or any button. She submits.
+- Voluntary demographic (EEO) questions, agreements and signatures are never filled.
+- For dropdowns and radio buttons it only picks one of the real choices.
+- The app only answers this Mac's browser and the extension (other websites are refused).
+
+**Limits:** Workday-style custom dropdowns, date pickers and drag-and-drop uploads sometimes need a manual click. When a form sits inside a box from another site (for example Greenhouse on a company page), the popup asks Chrome for permission for that site.

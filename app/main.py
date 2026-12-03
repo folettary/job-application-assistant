@@ -6,11 +6,11 @@ import base64
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, db, documents, fetcher
+from . import ai, db, documents, extension_api, fetcher
 from .models import DEFAULT_ANSWER_BANK, AnswerBankItem, CoverLetter, FormAnswers, Profile, TailoredResume
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -18,6 +18,28 @@ DRAFT_SCHEMAS = {"resume": TailoredResume, "cover_letter": CoverLetter, "answers
 
 app = FastAPI(title="Job Application Assistant")
 db.init()
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "testserver"}
+
+
+@app.middleware("http")
+async def only_from_this_mac(request: Request, call_next):
+    """The app holds her personal data, so only her own browser tab and the Tailor extension may use it.
+    Blocks other websites from calling it (Origin check) and DNS-rebinding tricks (Host check)."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+    if host not in LOCAL_HOSTS:
+        return JSONResponse(status_code=403, content={"detail": "Tailor only answers on localhost."})
+    origin = request.headers.get("origin")
+    if origin:
+        o = urlparse(origin)
+        if not (o.scheme == "chrome-extension" or (o.scheme == "http" and o.hostname in LOCAL_HOSTS)):
+            return JSONResponse(status_code=403, content={"detail": "Not allowed from this site."})
+    if request.url.path.startswith("/api/ext/") and request.headers.get("x-tailor") != "1":
+        return JSONResponse(status_code=403, content={"detail": "Extension header missing."})
+    return await call_next(request)
+
+
+app.include_router(extension_api.router)
 
 
 @app.exception_handler(ai.AIError)
