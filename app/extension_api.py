@@ -113,6 +113,8 @@ def fill_plan(payload: dict = Body(...)):
         raise HTTPException(400, "Approve this job's resume, letter or answers in Tailor first. Only approved content is used.")
     for f in fields:
         f["fid"] = str(f.get("fid", ""))
+    # Her own answer bank counts as approved: she wrote those answers herself.
+    packet["answer_bank"] = [b for b in _main()._answer_bank() if b.get("answer", "").strip()]
     plan = autofill.build_plan(fields, packet, use_ai=bool(ai.get_api_key()))
     files = []
     if packet["ready"]["resume"]:
@@ -120,6 +122,13 @@ def fill_plan(payload: dict = Body(...)):
     if packet["ready"]["cover_letter"]:
         files.append({"kind": "cover_letter", "label": "Cover letter (.docx)"})
     return {"plan": plan, "files": files, "job": packet["job"]}
+
+
+@router.post("/remember")
+def remember(payload: dict = Body(...)):
+    """She answered a new question on a form: keep it for next time."""
+    _main().remember_answer(payload.get("question", ""), payload.get("answer", ""))
+    return {"ok": True}
 
 
 @router.get("/jobs/{job_id}/file/{kind}")

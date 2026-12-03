@@ -187,7 +187,7 @@ function openAddJob() {
   };
   const showResult = (got) => {
     for (const k of ["company", "title", "posting_text", "questions_text"]) if (got[k]) form[k].value = got[k];
-    const by = got.source === "Claude" ? " (read by Claude)" : got.ats ? ` from ${got.ats}` : "";
+    const by = got.source === "Claude" ? " (read by Claude)" : got.source === "site data + Claude" ? ` from ${got.ats}, checked by Claude` : got.ats ? ` from ${got.ats}` : "";
     const found = got.source === "pasted" ? "Saved what you pasted." : got.question_count
       ? `Found the posting and ${got.question_count} application question${got.question_count > 1 ? "s" : ""}${by}.`
       : `Found the posting${by}.`;
@@ -613,6 +613,16 @@ function drawAnswers() {
       h("div", { class: "row" },
         h("input", { type: "text", class: "grow", value: a.question, style: "font-weight:600", oninput: (e) => { a.question = e.target.value; markDirty(); } }),
         h("span", { class: "pill" }, a.source),
+        a.source !== "answer bank" ? h("button", {
+          class: "link small", title: "Reuse this answer on other applications, even when the question is worded differently",
+          onclick: async (e) => {
+            if (!a.question.trim() || !a.answer.trim()) return toast("Write the answer first, then save it.", true);
+            await api("POST", "/api/answer-bank/remember", { question: a.question, answer: a.answer });
+            e.target.textContent = "Saved to answer bank";
+            e.target.disabled = true;
+            toast("Saved. Tailor will reuse it on other applications, even when it's worded differently.");
+          },
+        }, "Save to answer bank") : null,
         h("button", { class: "link small", onclick: () => { c.answers.splice(i, 1); markDirty(); drawList(); } }, "Remove"),
       ),
       h("textarea", { value: a.answer, style: "margin-top:6px", oninput: (e) => { a.answer = e.target.value; markDirty(); } }),
@@ -843,7 +853,7 @@ async function renderAnswerBank() {
   draw();
   fill(main, 
     h("div", { class: "eyebrow" }, "Say it once"), h("h1", {}, "Answer bank"),
-    h("p", { class: "sub" }, "Standard answers for questions almost every application asks. Claude uses these word for word, so they stay consistent across applications. Leave one blank and Claude will flag it for you each time instead of guessing."),
+    h("p", { class: "sub" }, "Your answers to questions most applications ask. Write each one once: Claude recognizes the same question however a form words it, flips yes/no when a form asks it the other way round, and fits your answer to a checkbox, dropdown or text box. Leave one blank and Claude will flag it for you instead of guessing. Answers you save from a form are added here too."),
     listEl,
     h("div", { class: "sticky-actions" }, h("button", { class: "primary", onclick: async () => {
       await api("PUT", "/api/answer-bank", list.filter((x) => x.question.trim()));

@@ -259,3 +259,26 @@ def test_not_a_job_page():
         lambda *_a: {"is_job_posting": False},
     ).to_dict()
     assert "doesn't look like a job posting" in job["message"]
+
+
+def test_claude_reviews_site_data_when_available():
+    seen = {}
+
+    def reader(url, digest):
+        seen["digest"] = digest
+        return {"is_job_posting": True, "company": "", "title": "", "questions": [
+            {"label": "Why do you want to work at Globex?", "required": True},
+            {"label": "Will you require sponsorship?", "required": True, "options": ["Yes", "No"]},
+            {"label": "Gender", "kind": "eeo"},
+        ]}
+
+    job = fetcher.fetch_job("https://job-boards.greenhouse.io/globex/jobs/123", "Greenhouse", T, reader=reader).to_dict()
+    assert "Will you require sponsorship?  [Options: Yes / No]" in seen["digest"]  # site data given as context
+    assert job["source"] == "site data + Claude" and job["company"] == "Globex"
+    assert job["questions_text"].splitlines()[1] == "Will you require sponsorship?  [Options: Yes / No]  [Required]"
+
+    def broken(url, digest):
+        raise RuntimeError("no key")
+
+    job = fetcher.fetch_job("https://job-boards.greenhouse.io/globex/jobs/123", "Greenhouse", T, reader=broken).to_dict()
+    assert job["source"] == "site data" and len(job["questions_text"].splitlines()) == 3

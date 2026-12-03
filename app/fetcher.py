@@ -68,7 +68,7 @@ class FetchedJob:
     questions: list[Question] = field(default_factory=list)
     questions_found: bool = False
     message: str = ""
-    source: str = "site data"  # site data | Claude | page scan
+    source: str = "site data"  # site data | site data + Claude | Claude | page scan | pasted
 
     def to_dict(self) -> dict:
         return {
@@ -564,15 +564,44 @@ def fetch_job(url: str, ats: str, transport: httpx.BaseTransport | None = None, 
     if name := aggregator_name(url):
         raise FetchError(aggregator_message(name))
     with httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True, transport=transport) as client:
+        known = None
         if ids := _greenhouse_ids(url):
-            return fetch_greenhouse(client, *ids)
-        if ids := _lever_ids(url):
-            return fetch_lever(client, *ids)
-        if ids := _ashby_ids(url):
+            known = fetch_greenhouse(client, *ids)
+        elif ids := _lever_ids(url):
+            known = fetch_lever(client, *ids)
+        elif ids := _ashby_ids(url):
             try:
-                return fetch_ashby(client, *ids)
+                known = fetch_ashby(client, *ids)
             except FetchError:
                 pass  # fall through to the page itself
-        if ids := _workday_ids(url):
-            return fetch_workday(client, *ids)
-        return fetch_generic(client, url, ats, reader)
+        elif ids := _workday_ids(url):
+            known = fetch_workday(client, *ids)
+        if known is None:
+            return fetch_generic(client, url, ats, reader)
+    if reader:
+        _review_with_claude(known, url, reader)
+    return known
+
+
+def _review_with_claude(job: FetchedJob, url: str, reader) -> None:
+    """The site's own data is the starting point; Claude reads it like a person would, so odd or
+    site-specific question formats still come out as clean questions with the right options."""
+    digest = (
+        f"PAGE TITLE: {job.title} at {job.company}\n\n"
+        "THE APPLICATION SYSTEM'S OWN DATA FOR THIS FORM (exact; keep every real question it lists):\n"
+        + ("\n".join("- " + q.as_line() for q in job.questions) or "(no questions listed)")
+        + f"\n\nJOB POSTING:\n{job.posting_text[:40000]}"
+    )
+    try:
+        got = reader(url, digest)
+    except Exception as e:  # AI unavailable: the site's data is still good
+        job.message = (job.message + " " if job.message else "") + f"(Claude couldn't review the questions: {e})"
+        return
+    questions = questions_from_reading(got)
+    if questions:
+        job.questions = questions
+        job.questions_found = True
+    for k in ("company", "title", "location"):
+        if not getattr(job, k) and got.get(k):
+            setattr(job, k, got[k])
+    job.source = "site data + Claude"

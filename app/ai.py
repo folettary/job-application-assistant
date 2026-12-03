@@ -193,7 +193,11 @@ def draft_answers(job: dict, profile: dict, answer_bank: list[dict], guidance: s
 
 Prepare answers for this application's form questions.
 - Questions come from APPLICATION_QUESTIONS (one per line or paragraph). Also include every ANSWER_BANK question that has a saved answer.
-- For factual/logistics questions (work authorization, sponsorship, salary, start date, relocation), use the ANSWER_BANK answer word for word with source 'answer bank'. If it is missing or blank, leave the answer empty, source 'needs her input', flagged=true.
+- Match questions to ANSWER_BANK items by meaning, not wording ("Do you need sponsorship?" and "Will you require an employer to sponsor a visa?" are the same question).
+- For factual/logistics questions (work authorization, sponsorship, salary, start date, relocation), answer from the matching ANSWER_BANK fact with source 'answer bank'. Work out what THIS question asks and answer it correctly:
+  if it is phrased the other way round (e.g. bank says sponsorship "No", question asks "Are you able to work without sponsorship?"), the answer is "Yes". Fit the answer to the question's format (its options, a yes/no, or a short phrase).
+  When you had to flip or interpret a banked fact, say how in note (e.g. "Reversed: you don't need sponsorship"). If the bank has nothing that clearly answers it, leave the answer empty, source 'needs her input', flagged=true.
+- Set flagged=true whenever you are not confident the answer is right.
 - Never answer demographic or EEO questions (gender, race, ethnicity, veteran, disability, or anything marked Voluntary EEO); return them with an empty answer, source 'needs her input', flagged=true, note 'Voluntary: answer yourself'.
 - For open-ended questions, write a specific answer from her profile, tailored to this job, within any length limit given (default 150 words). Source 'profile'.
 - Answer every APPLICATION_QUESTION in its original order, keeping its wording as the question.

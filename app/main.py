@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -62,6 +63,28 @@ def _profile() -> dict:
 def _answer_bank() -> list[dict]:
     bank = db.kv_get("answer_bank")
     return bank if bank is not None else [a.model_dump() for a in DEFAULT_ANSWER_BANK]
+
+
+def remember_answer(question: str, answer: str) -> list[dict]:
+    """Save (or update) one of her answers in the answer bank so later applications reuse it."""
+    question, answer = (question or "").strip(), (answer or "").strip()
+    if not question or not answer:
+        raise HTTPException(400, "Both a question and an answer are needed.")
+    bank = _answer_bank()
+    key = re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
+    for item in bank:
+        if re.sub(r"[^a-z0-9]+", " ", item["question"].lower()).strip() == key:
+            item["answer"] = answer
+            break
+    else:
+        bank.append({"question": question, "answer": answer})
+    db.kv_set("answer_bank", bank)
+    return bank
+
+
+@app.post("/api/answer-bank/remember")
+def remember(payload: dict = Body(...)):
+    return {"items": remember_answer(payload.get("question", ""), payload.get("answer", ""))}
 
 
 def _job_or_404(job_id: int) -> dict:

@@ -93,6 +93,8 @@ After a `git pull` that changes the extension, click the reload arrow on Tailor'
 - **Fill this page** shows every value it plans to use. Edit or untick anything, then fill. Filled fields get a purple outline.
 - **Attach Resume** puts the approved .docx into the upload box when the site allows it.
 
+**How it decides:** Claude reads every field on the page, whatever the site, and works out what each one asks. It matches questions to her approved answers and answer bank by meaning, flips yes/no when a form asks the other way round, and fits the answer to a checkbox, dropdown, radio button or text box. Answers it isn't sure about appear under "Check these" unticked. Questions nothing answers appear under "Needs your answer"; what she types there can be saved to her answer bank for next time. Without an API key only contact details are filled.
+
 **Rules built into the code:**
 - Only approved resume, letter and answers are used.
 - It never clicks Submit, Next or any button. She submits.

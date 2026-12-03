@@ -18,12 +18,12 @@ function h(tag, attrs = {}, ...kids) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
   return el;
 }
 
 function show(...nodes) {
-  view.replaceChildren(...nodes.flat().filter(Boolean));
+  view.replaceChildren(...nodes.flat(Infinity).filter(Boolean));
 }
 
 function busy(text) {
@@ -207,7 +207,7 @@ async function planFill() {
       return home(h("div", { class: "notice warn" }, "No form fields here yet. If the site needs you to click Apply or sign in first, do that, then try again."));
     }
     const r = await api("/fill-plan", { method: "POST", body: { job_id: state.jobId, fields } });
-    state.plan = r.plan;
+    state.plan = r.plan.map((e) => ({ ...e, group: groupOf(e) }));
     state.files = r.files;
     review();
   } catch (e) {
@@ -231,50 +231,80 @@ function editorFor(entry, field, onEdit) {
   return el;
 }
 
+const GROUPS = [
+  ["ready", "Ready to fill", "Matched to your approved content.", "ready"],
+  ["check", "Check these", "Claude's best guess. Tick to use it, or change it.", "to check"],
+  ["answer", "Needs your answer", "Answer here once and Tailor can remember it.", "to answer"],
+  ["locked", "Left for you", "Tailor never fills these.", "left for you"],
+];
+
+function groupOf(e) {
+  if (e.locked) return "locked";
+  if (e.fill) return "ready";
+  if (e.needs_answer) return "answer";
+  return "check";
+}
+
+function sourceText(e) {
+  if (!e.source) return "";
+  // "Answer: <the same question>" adds nothing; say where it came from instead.
+  const q = (e.label || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const src = e.source.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (q && src.includes(q)) return "From your approved answers";
+  return `From ${e.source}`;
+}
+
 function review(message) {
-  const ready = state.plan.filter((e) => e.fill);
-  const rest = state.plan.filter((e) => !e.fill);
-  const count = h("span");
   const fillBtn = h("button", { class: "primary grow", onclick: doFill });
   const refresh = () => {
-    const n = state.plan.filter((e) => e.fill && e.value).length;
+    const n = state.plan.filter((e) => e.fill && e.value && !e.locked).length;
     fillBtn.textContent = n ? `Fill ${n} field${n === 1 ? "" : "s"}` : "Nothing selected";
     fillBtn.disabled = !n;
-    count.textContent = n;
   };
 
   const item = (e) => {
     const { field } = state.fields.get(e.fid) || { field: {} };
-    const box = h("input", { type: "checkbox", checked: e.fill && !e.locked, disabled: e.locked });
+    const box = h("input", { type: "checkbox", checked: e.fill && !e.locked, disabled: e.locked, "aria-label": "Fill this field" });
     const wrap = h("div", { class: "item" + (e.fill ? "" : " off") });
-    box.addEventListener("change", () => { e.fill = box.checked; wrap.classList.toggle("off", !e.fill); refresh(); });
+    const sync = () => { box.checked = e.fill; wrap.classList.toggle("off", !e.fill); refresh(); };
+    box.addEventListener("change", () => { e.fill = box.checked && Boolean(e.value); sync(); });
+    let remember = null;
+    if (e.group === "answer" && field.type !== "checkbox") {
+      remember = h("label", { class: "remember", hidden: !e.value },
+        h("input", { type: "checkbox", checked: e.remember !== false, onchange: (ev) => { e.remember = ev.target.checked; } }),
+        "Save to my answer bank for next time");
+    }
     const onEdit = (v) => {
       e.value = v;
       e.fill = Boolean(v);
-      box.checked = e.fill;
-      wrap.classList.toggle("off", !e.fill);
-      refresh();
+      if (remember) remember.hidden = !v;
+      sync();
     };
-    wrap.append(
+    const meta = e.locked || e.group === "check" || e.group === "answer"
+      ? (e.note ? h("div", { class: "meta note" }, e.note) : null)
+      : h("div", { class: "meta" }, sourceText(e), e.note ? h("span", { class: "why" }, e.note) : null);
+    wrap.append(...[
       h("div", { class: "top" }, box, h("div", { class: "q" }, e.label || field.name || "Unlabeled field")),
-      e.note ? h("div", { class: "meta note" }, e.note) : e.source ? h("div", { class: "meta" }, `From ${e.source}`) : null,
-      e.locked ? null : h("div", { class: "val" }, editorFor(e, field, onEdit)),
-    );
+      meta,
+      e.locked ? null : h("div", { class: "val" }, editorFor(e, field, onEdit), remember),
+    ].filter(Boolean));
     return wrap;
   };
 
   const fileButtons = state.files.map((f) => h("button", { class: "small", onclick: () => attach(f.kind) }, `Attach ${f.label}`));
+  const counts = Object.fromEntries(GROUPS.map(([g]) => [g, state.plan.filter((e) => e.group === g).length]));
 
   show(
     message || h("div", { class: "notice ok" }, "Check each value. Edit anything, untick what you'd rather do yourself."),
     h("div", { class: "summary" },
-      h("span", { class: "chip" }, `${ready.length} matched`),
-      h("span", { class: "chip" }, `${rest.length} left for you`)),
+      GROUPS.filter(([g]) => counts[g]).map(([g, , , short]) => h("span", { class: "chip " + g }, `${counts[g]} ${short}`))),
+    state.hasKey ? null : h("div", { class: "notice warn" }, "Without an API key Tailor only fills your contact details. Add a key in Tailor's Settings so Claude can answer the questions."),
     fileButtons.length ? h("div", { class: "card stack" }, h("div", { class: "muted" }, "Your approved files"), h("div", { class: "row" }, fileButtons)) : null,
-    ready.length ? h("div", { class: "group-title" }, "Ready to fill") : null,
-    h("div", { class: "card" }, ready.length ? ready.map(item) : h("div", { class: "muted" }, "Nothing on this page matched your approved content.")),
-    rest.length ? h("div", { class: "group-title" }, "For you") : null,
-    rest.length ? h("div", { class: "card" }, rest.map(item)) : null,
+    GROUPS.filter(([g]) => counts[g]).map(([g, title, hint]) => [
+      h("div", { class: "group-title" }, title, h("span", { class: "hint" }, hint)),
+      h("div", { class: "card" }, state.plan.filter((e) => e.group === g).map(item)),
+    ]),
+    counts.ready ? null : h("p", { class: "muted center" }, "Nothing on this page matched your approved content yet."),
     h("div", { class: "sticky row" }, h("button", { onclick: () => home() }, "Back"), fillBtn),
   );
   refresh();
@@ -302,8 +332,17 @@ async function doFill() {
       failed.push(...assignments.map((a) => state.plan.find((e) => e.fid === a.fid)?.label || a.fid));
     }
   }
+  let saved = 0;
+  for (const e of chosen.filter((x) => x.group === "answer" && x.remember !== false && x.type !== "checkbox")) {
+    try {
+      await api("/remember", { method: "POST", body: { question: e.label, answer: e.value } });
+      e.group = "ready";
+      saved++;
+    } catch (err) { /* keep going; she can save it in Tailor */ }
+  }
   const msg = h("div", { class: "notice " + (failed.length ? "warn" : "ok") },
     `Filled ${ok} field${ok === 1 ? "" : "s"}, outlined in purple. `,
+    saved ? `Saved ${saved} new answer${saved === 1 ? "" : "s"} to your answer bank. ` : "",
     failed.length ? `Couldn't set: ${failed.slice(0, 5).join("; ")}${failed.length > 5 ? "…" : ""}. Do those by hand. ` : "",
     "Look over the page, then submit it yourself. On multi-page forms, open Tailor again on each page.");
   review(msg);

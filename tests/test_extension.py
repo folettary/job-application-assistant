@@ -37,12 +37,31 @@ FIELDS = [
 ]
 
 
+FIELDS += [
+    {"fid": "j", "type": "radio", "label": "Are you able to work in the US without sponsorship?", "options": ["Yes", "No"]},
+    {"fid": "k", "type": "checkbox", "label": "I will need visa sponsorship", "options": ["checked"]},
+    {"fid": "l", "type": "text", "label": "Desired salary"},
+    {"fid": "m", "type": "select", "label": "Pronouns preference", "options": ["She/her", "He/him"]},
+    {"fid": "n", "type": "text", "label": "Tell us about your community"},
+]
+
+
+def A(fid, value, category="question", confidence="high", note="", source="Answer bank"):
+    return {"fid": fid, "asks": "", "category": category, "value": value, "source": source, "confidence": confidence, "note": note}
+
+
 def fake_claude(fields, packet):
     return {
-        "f": {"fid": "f", "value": "no", "source": "Answer: sponsorship", "needs_her": False, "note": ""},
-        "g": {"fid": "g", "value": "A friend", "source": "", "needs_her": False, "note": ""},
-        # Even if Claude tried, EEO fields never reach it.
-        "c": {"fid": "c", "value": "Female", "source": "", "needs_her": False, "note": ""},
+        "a": A("a", "Jane", "contact", source="Profile: first name"),
+        "b": A("b", "jane@example.com", "contact"),
+        "f": A("f", "no"),  # case differs from the real option
+        "g": A("g", "A friend", confidence="medium"),  # not a real option
+        "i": A("i", "https://linkedin.com/in/jane", "contact"),
+        "j": A("j", "Yes", note="Reversed: you don't need sponsorship"),
+        "k": A("k", ""),  # correctly left unticked
+        "l": A("l", "$80k", confidence="low", note="Bank has a range, not a number"),
+        "m": A("m", "She/her"),  # the pattern check catches this even though Claude answered
+        "n": A("n", "", "eeo"),  # Claude spots a demographic question the patterns missed
     }
 
 
@@ -55,20 +74,26 @@ def test_build_plan_rules(monkeypatch):
 
     monkeypatch.setattr(autofill, "_ask_claude", spy)
     plan = {e["fid"]: e for e in autofill.build_plan(FIELDS, PACKET)}
+    # Claude labels every ordinary field, contact details included
+    assert seen["fids"] == ["a", "b", "f", "g", "i", "j", "k", "l", "n"]
     assert plan["a"]["value"] == "Jane" and plan["a"]["fill"]
-    assert plan["b"]["value"] == "jane@example.com" and plan["b"]["fill"]
-    assert plan["i"]["value"] == "https://linkedin.com/in/jane"
-    for fid in ("c", "d", "e", "h"):
-        assert not plan[fid]["fill"] and plan[fid]["locked"] and not plan[fid]["value"]
-    assert seen["fids"] == ["f", "g"]  # only open questions go to Claude
+    assert plan["i"]["value"] == "https://linkedin.com/in/jane" and plan["i"]["fill"]
+    # Guardrails: never filled, whatever Claude says
+    for fid in ("c", "d", "e", "h", "m", "n"):
+        assert not plan[fid]["fill"] and plan[fid]["locked"] and not plan[fid]["value"], fid
     assert plan["f"]["value"] == "No" and plan["f"]["fill"]  # matched to the real option
-    assert not plan["g"]["fill"] and "isn't one of the choices" in plan["g"]["note"]
+    assert not plan["g"]["fill"] and plan["g"]["needs_answer"] and "isn't one of the choices" in plan["g"]["note"]
+    assert plan["j"]["value"] == "Yes" and plan["j"]["fill"] and "Reversed" in plan["j"]["note"]
+    assert not plan["k"]["fill"] and not plan["k"]["needs_answer"] and "unticked" in plan["k"]["note"]
+    # Unsure: suggested, not filled
+    assert plan["l"]["value"] == "$80k" and not plan["l"]["fill"] and plan["l"]["note"].startswith("Check this")
 
 
 def test_build_plan_without_key():
     plan = {e["fid"]: e for e in autofill.build_plan(FIELDS, PACKET, use_ai=False)}
-    assert plan["a"]["fill"]
+    assert plan["a"]["fill"] and plan["b"]["fill"]  # contact details still fill without a key
     assert "API key" in plan["f"]["note"] and not plan["f"]["fill"]
+    assert plan["c"]["locked"]
 
 
 @pytest.fixture()
@@ -119,5 +144,21 @@ def test_import_match_fill_and_file(client, monkeypatch):
     db.save_draft(job_id, "answers", {"answers": [{"question": "Why Initech?", "answer": "Because.", "source": "x", "flagged": False}]}, "test")
     db.set_draft_status(job_id, "answers", True)
     monkeypatch.setattr(main, "_profile", lambda: {"name": "Jane Doe", "email": "j@example.com", "links": [], "experiences": []})
+    seen = {}
+
+    def spy(fields, packet):
+        seen["packet"] = packet
+        return {"a": A("a", "Jane", "contact")}
+
+    monkeypatch.setattr(autofill, "_ask_claude", spy)
+    # A question she answered on a form is kept in her answer bank and sent along next time
+    assert client.post("/api/ext/remember", json={"question": "Do you have a forklift license?", "answer": "No"}, headers=H).json()["ok"]
+    client.post("/api/ext/remember", json={"question": "Do you have a forklift license", "answer": "Yes"}, headers=H)
+    bank = client.get("/api/answer-bank").json()["items"]
+    assert [b["answer"] for b in bank if "forklift" in b["question"]] == ["Yes"]  # updated, not duplicated
+    assert client.post("/api/ext/remember", json={"question": "x", "answer": ""}, headers=H).status_code == 400
+
     r = client.post("/api/ext/fill-plan", json={"job_id": job_id, "fields": fields}, headers=H).json()
-    assert r["plan"][0]["value"] == "Jane" and r["files"] == []
+    assert r["plan"][0]["value"] == "Jane" and r["plan"][0]["fill"] and r["files"] == []
+    assert any("forklift" in b["question"] for b in seen["packet"]["answer_bank"])
+    assert all(b["answer"] for b in seen["packet"]["answer_bank"])  # blank bank items aren't sent
