@@ -132,11 +132,17 @@ async function home(message) {
 
   if (job) {
     const n = approvedCount(job);
+    const onOtherPage = job.id !== state.matchedId; // she picked this job while on some other page
+    const hasLink = onOtherPage && /^https?:\/\//.test(job.url || "");
     parts.push(h("div", { class: "card stack" },
-      h("div", {}, h("span", { class: "chip" }, "This page is for")),
+      h("div", {}, h("span", { class: "chip" }, onOtherPage ? "Selected job" : "This page is for")),
       h("h2", {}, `${job.title || "Untitled job"}${job.company ? " at " + job.company : ""}`),
       h("div", { class: "muted" }, n === 3 ? "Resume, letter and answers are approved." : n ? `${n} of 3 approved. Only approved items are used.` : "Approve something in Tailor first. Only approved items are used."),
-      h("button", { class: "primary", style: "width:100%", onclick: planFill, disabled: n === 0 }, "Fill this page"),
+      hasLink ? null : h("button", { class: "primary", style: "width:100%", onclick: planFill, disabled: n === 0 }, "Fill this page"),
+      hasLink
+        ? h("button", { class: "primary", style: "width:100%", onclick: () => { chrome.tabs.create({ url: job.url }); window.close(); } }, "Go to this job's posting \u2197")
+        : null,
+      hasLink ? h("button", { style: "width:100%", onclick: planFill, disabled: n === 0 }, "Fill this page anyway") : null,
       h("div", { class: "row" },
         h("button", { class: "small grow", onclick: () => importPage(job.id) }, "Add questions from this page"),
         h("button", { class: "small", onclick: () => openTailor(`#/job/${job.id}`) }, "Open in Tailor")),
@@ -173,6 +179,7 @@ async function importPage(jobId) {
     const r = await api("/import", { method: "POST", body: { ...page, job_id: jobId } });
     state.jobs = (await api("/jobs")).jobs;
     state.jobId = r.job_id;
+    state.matchedId = r.job_id; // saved from this page, so this page is the job's page
     let text;
     if (r.created) text = "Saved to Tailor. Open it there to draft your resume, letter and answers.";
     else if (r.questions_added > 0) text = `Added ${r.questions_added} new question${r.questions_added === 1 ? "" : "s"}. Draft answers for them in Tailor, then come back to fill.`;
@@ -338,7 +345,7 @@ async function start() {
   }
   try {
     state.jobs = (await api("/jobs")).jobs;
-    state.jobId = (await api("/match", { method: "POST", body: { url: state.tab.url, title: state.tab.title } })).job_id;
+    state.jobId = state.matchedId = (await api("/match", { method: "POST", body: { url: state.tab.url, title: state.tab.title } })).job_id;
   } catch (e) {
     return offline(e);
   }
