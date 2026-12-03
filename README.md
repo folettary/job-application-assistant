@@ -60,6 +60,21 @@ python -m pytest
 Planned next: a Chrome extension that fills the open application form from the approved packet,
 one page at a time, never clicking submit.
 
+## Open it like a regular Mac app
+
+Run this once in Terminal:
+
+```
+cd ~/StudioProjects/job-application-assistant && git pull && ./mac/install.sh
+```
+
+That puts **Tailor** in Applications, so it shows up in Launchpad and Spotlight, and you can drag it to the Dock. Double-clicking it:
+- gets the newest version (it skips this if you've changed files yourself),
+- starts Tailor, or reuses it if it's already running (restarting it after an update),
+- opens Tailor in your browser.
+
+The first start takes a minute while it installs packages. Tailor keeps running quietly in the background until you restart the Mac. If something goes wrong, the details are in `~/Library/Logs/Tailor.log`.
+
 ## Chrome extension: fill application forms
 
 The `extension` folder is a small Chrome extension that fills an application form with what she has approved in Tailor.
