@@ -186,3 +186,55 @@ class PageReading(BaseModel):
         description="If the page says the application has questions but does not list them (e.g. shown only after "
         "signing in), one short sentence telling the candidate that and to paste them in when she reaches them. Else empty.",
     )
+
+
+# ---------- Job discovery ----------
+
+WorkMode = Literal["remote", "hybrid", "onsite"]
+JobType = Literal["full_time", "part_time", "contract"]
+
+
+class FollowedCompany(BaseModel):
+    name: str
+    ats: Literal["Greenhouse", "Lever", "Ashby"]
+    token: str = Field(description="The company's board name in that system, e.g. 'airbnb'")
+    url: str = ""
+
+
+class SearchPrefs(BaseModel):
+    roles: list[str] = Field(default_factory=list, description="Job titles or keywords she wants")
+    home: str = Field(default="", description="City and state, or ZIP code")
+    distance_miles: int = Field(default=25, ge=0, le=500, description="0 means any distance")
+    work_modes: list[WorkMode] = Field(default_factory=lambda: ["remote", "hybrid", "onsite"])
+    remote_region: str = Field(default="United States", description="Where remote jobs must allow her to live")
+    min_salary: int = Field(default=0, ge=0, description="Yearly, in her currency. 0 means no minimum")
+    hide_unlisted_salary: bool = False
+    job_types: list[JobType] = Field(default_factory=lambda: ["full_time"])
+    posted_within_days: int = Field(default=14, ge=1, le=60)
+    avoid: list[str] = Field(default_factory=list, description="Words or companies she never wants to see")
+    notes: str = Field(default="", description="Anything else, in her words, for Claude to weigh")
+    country: str = "us"
+    sources: dict[str, bool] = Field(default_factory=lambda: {"muse": True, "remotive": True, "adzuna": True})
+    companies: list[FollowedCompany] = Field(default_factory=list)
+
+
+class LeadAssessment(BaseModel):
+    id: str = Field(description="The lead id exactly as given")
+    score: int = Field(description="0-100: how well this job fits her experience and wishes. 80+ only for strong fits")
+    why: str = Field(description="One or two sentences to her on why it fits, naming real experience from her profile")
+    concerns: list[str] = Field(default_factory=list, description="Short honest gaps or doubts, at most 3")
+    workplace: Literal["remote", "hybrid", "onsite", "unknown"] = Field(
+        description="Where the work happens, judged from the posting"
+    )
+    meets_preferences: bool = Field(
+        description="False if the posting clearly breaks one of her stated preferences (work style, region, pay, job type, avoid list, notes)"
+    )
+    preference_note: str = Field(default="", description="If it breaks a preference, which one, in a few words")
+
+
+class LeadAssessments(BaseModel):
+    items: list[LeadAssessment]
+
+
+class RoleSuggestions(BaseModel):
+    roles: list[str] = Field(description="3-6 job titles she is a strong candidate for, most fitting first")

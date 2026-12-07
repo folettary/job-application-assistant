@@ -88,6 +88,7 @@ window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault()
 const routes = [
   [/^#\/jobs\/?$/, renderJobs],
   [/^#\/job\/(\d+)(?:\/(\w+))?$/, renderJob],
+  [/^#\/discover$/, (...a) => renderDiscover(...a)],
   [/^#\/profile$/, renderProfile],
   [/^#\/answers$/, renderAnswerBank],
   [/^#\/settings$/, renderSettings],
@@ -249,8 +250,9 @@ function openAddJob() {
 let jobsFilter = "all";
 
 async function renderJobs() {
-  const [{ jobs }, settings, { profile }, { items: bank }] = await Promise.all([
+  const [{ jobs }, settings, { profile }, { items: bank }, picks] = await Promise.all([
     api("GET", "/api/jobs"), api("GET", "/api/settings"), api("GET", "/api/profile"), api("GET", "/api/answer-bank"),
+    api("GET", "/api/discover", undefined, null, { quiet: true }).catch(() => null),
   ]);
   const first = (profile.name || "").split(" ")[0];
   const hour = new Date().getHours();
@@ -312,11 +314,29 @@ async function renderJobs() {
       h("button", { class: "primary", onclick: openAddJob }, icon("plus"), "Add job"),
     ),
     onboarding,
+    suggestionsBanner(picks, profile),
     jobs.length ? h("div", { class: "filters" }, filters.map(([k, label, n]) => h("button", {
       class: "filter" + (jobsFilter === k ? " active" : ""), onclick: () => { jobsFilter = k; renderJobs(); },
     }, label, h("span", { class: "count" }, n)))) : null,
     list,
   );
+}
+
+function suggestionsBanner(picks, profile) {
+  if (!picks || !profile.experiences?.length) return null;
+  const configured = picks.meta.last_run || picks.prefs.roles.length || picks.prefs.companies.length;
+  if (configured && !picks.leads.length) return null;
+  const top = picks.leads.slice(0, 3);
+  return h("a", { class: "card suggest-banner", href: "#/discover" },
+    h("div", { class: "hero-art small" }, icon("sparkle")),
+    h("div", { class: "grow" },
+      h("strong", {}, configured
+        ? (picks.unseen ? `${picks.unseen} new job${picks.unseen > 1 ? "s" : ""} that fit you` : `${picks.leads.length} job${picks.leads.length > 1 ? "s" : ""} that fit you`)
+        : "Let Tailor find jobs for you"),
+      h("small", {}, configured
+        ? top.map((l) => `${l.title} at ${l.company}`).join("  ·  ")
+        : "Tell me what you're after and I'll suggest matching openings twice a day.")),
+    h("span", { class: "button" }, configured ? "See them" : "Set it up"));
 }
 
 // ---------- Job detail ----------
@@ -865,6 +885,25 @@ async function renderAnswerBank() {
 
 // ---------- Settings ----------
 
+function adzunaPanel(s) {
+  const id = h("input", { type: "text", value: s.adzuna_app_id, placeholder: "Application ID" });
+  const key = h("input", { type: "password", placeholder: s.has_adzuna ? "Saved. Paste a new key to replace it." : "Application key" });
+  return h("div", { class: "panel" },
+    h("h3", { style: "margin-top:0" }, "Job search: Adzuna (optional, free)"),
+    h("p", { class: "muted" }, "Adzuna is a large job search engine with a free developer key. With it, suggestions cover far more employers and can search by distance from home. ",
+      "Sign up at ", h("a", { href: "https://developer.adzuna.com/signup", target: "_blank", rel: "noopener" }, "developer.adzuna.com"), ", then copy the Application ID and Key from your dashboard."),
+    h("div", { class: "grid2" }, h("div", {}, h("label", {}, "Application ID"), id), h("div", {}, h("label", {}, "Application key"), key)),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: async () => {
+        const body = { adzuna_app_id: id.value };
+        if (key.value.trim()) body.adzuna_app_key = key.value;
+        await api("PUT", "/api/settings", body);
+        toast("Saved");
+        renderSettings();
+      } }, "Save"),
+      s.has_adzuna ? h("span", { class: "pill approved" }, "Connected") : null));
+}
+
 async function renderSettings() {
   const s = await api("GET", "/api/settings");
   const key = h("input", { type: "password", placeholder: s.has_api_key ? `Saved (${s.api_key_hint}). Paste a new key to replace it.` : "sk-ant-..." });
@@ -881,6 +920,7 @@ async function renderSettings() {
         renderSettings();
       } }, "Save key")),
     ),
+    adzunaPanel(s),
     h("div", { class: "panel" },
       h("h3", { style: "margin-top:0" }, "Models"),
       h("p", {}, "Drafting: ", h("code", {}, s.draft_model)),
@@ -889,4 +929,5 @@ async function renderSettings() {
   );
 }
 
-route();
+// discover.js loads after this file; start once everything is defined.
+window.addEventListener("DOMContentLoaded", route);
