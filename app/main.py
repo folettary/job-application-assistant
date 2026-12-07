@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -11,14 +14,24 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, db, documents, extension_api, fetcher
-from .models import DEFAULT_ANSWER_BANK, AnswerBankItem, CoverLetter, FormAnswers, Profile, TailoredResume
+from . import ai, db, discover, documents, extension_api, fetcher
+from .models import DEFAULT_ANSWER_BANK, AnswerBankItem, CoverLetter, FormAnswers, Profile, SearchPrefs, TailoredResume
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 DRAFT_SCHEMAS = {"resume": TailoredResume, "cover_letter": CoverLetter, "answers": FormAnswers}
 
-app = FastAPI(title="Job Application Assistant")
 db.init()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """While Tailor runs, look for new matching jobs about twice a day so suggestions are ready when she opens it."""
+    if not os.environ.get("JAA_NO_BACKGROUND"):
+        threading.Thread(target=discover.background_loop, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Job Application Assistant", lifespan=lifespan)
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "testserver"}
 
@@ -139,6 +152,8 @@ def get_settings():
         "api_key_hint": f"...{key[-4:]}" if key else "",
         "draft_model": ai.DRAFT_MODEL,
         "extract_model": ai.EXTRACT_MODEL,
+        "has_adzuna": all(discover._adzuna_keys()),
+        "adzuna_app_id": discover._adzuna_keys()[0],
     }
 
 
@@ -147,6 +162,9 @@ def put_settings(payload: dict = Body(...)):
     settings = db.kv_get("settings", {})
     if "anthropic_api_key" in payload:
         settings["anthropic_api_key"] = (payload["anthropic_api_key"] or "").strip()
+    for k in ("adzuna_app_id", "adzuna_app_key"):
+        if k in payload:
+            settings[k] = (payload[k] or "").strip()
     db.kv_set("settings", settings)
     return get_settings()
 
@@ -479,6 +497,121 @@ def packet(job_id: int):
         "answers": answers["answers"] if answers else [],
         "cover_letter": cover["text"] if cover else "",
     }
+
+
+# ---------- suggested jobs ----------
+
+
+@app.exception_handler(discover.SourceError)
+def _source_error(_req, exc: discover.SourceError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.get("/api/discover")
+def discover_feed():
+    return discover.feed()
+
+
+@app.get("/api/discover/badge")
+def discover_badge():
+    f = discover.feed()
+    return {"unseen": f["unseen"], "running": f["state"]["running"]}
+
+
+@app.put("/api/discover/prefs")
+def discover_prefs(prefs: SearchPrefs):
+    old = db.kv_get("search_prefs")
+    prefs.roles = [r.strip() for r in prefs.roles if r.strip()][:8]
+    prefs.avoid = [a.strip() for a in prefs.avoid if a.strip()]
+    db.kv_set("search_prefs", prefs.model_dump())
+    if old != prefs.model_dump() and discover.is_ready(prefs, _profile()):
+        discover.start_refresh()
+    return discover.feed()
+
+
+@app.post("/api/discover/refresh")
+def discover_refresh():
+    if not discover.is_ready(discover.get_prefs(), _profile()):
+        raise HTTPException(400, "Tell me what roles you're after first (Search preferences).")
+    discover.start_refresh()
+    return discover.feed()
+
+
+@app.post("/api/discover/seen")
+def discover_seen():
+    db.mark_leads_seen()
+    return {"ok": True}
+
+
+@app.post("/api/discover/suggest-roles")
+def discover_suggest_roles():
+    profile = _profile()
+    _require_profile(profile)
+    if ai.get_api_key():
+        return {"roles": ai.suggest_roles(profile), "by": "claude"}
+    titles, _ = discover.profile_terms(profile)
+    return {"roles": list(dict.fromkeys(titles))[:4], "by": "profile"}
+
+
+@app.post("/api/discover/companies")
+def follow_company(payload: dict = Body(...)):
+    co, count = discover.resolve_company(payload.get("link", ""), payload.get("name", ""))
+    prefs = discover.get_prefs()
+    prefs.companies = [c for c in prefs.companies if not (c.ats == co.ats and c.token == co.token)] + [co]
+    db.kv_set("search_prefs", prefs.model_dump())
+    return {"company": co.model_dump(), "open_jobs": count, "prefs": prefs.model_dump()}
+
+
+@app.delete("/api/discover/companies/{ats}/{token}")
+def unfollow_company(ats: str, token: str):
+    prefs = discover.get_prefs()
+    prefs.companies = [c for c in prefs.companies if not (c.ats == ats and c.token == token)]
+    db.kv_set("search_prefs", prefs.model_dump())
+    return {"prefs": prefs.model_dump()}
+
+
+def _lead_or_404(lead_id: int) -> dict:
+    lead = db.get_lead(lead_id)
+    if not lead:
+        raise HTTPException(404, "That suggestion is gone. It may have closed.")
+    return lead
+
+
+@app.post("/api/leads/{lead_id}/status")
+def lead_status(lead_id: int, payload: dict = Body(...)):
+    _lead_or_404(lead_id)
+    status = payload.get("status")
+    if status not in ("new", "saved", "dismissed"):
+        raise HTTPException(400, "Unknown status")
+    db.update_lead(lead_id, status=status, dismiss_reason=(payload.get("reason") or "")[:200] if status == "dismissed" else "")
+    return {"ok": True}
+
+
+@app.post("/api/leads/{lead_id}/start")
+def lead_start(lead_id: int):
+    """She picked this one: make it a job, with the full posting and its application questions where possible."""
+    lead = _lead_or_404(lead_id)
+    if lead["job_id"] and db.get_job(lead["job_id"]):
+        return {"id": lead["job_id"], "message": ""}
+    d = lead["data"]
+    fields = {
+        "url": d["url"], "company": d["company"], "title": d["title"], "posting_text": d["description"],
+        "ats": detect_ats(d["url"]), "notes": f"Suggested by Tailor from {d.get('source_label') or lead['source']}.",
+    }
+    message = ""
+    try:
+        got = fetcher.fetch_job(d["url"], fields["ats"], reader=_page_reader()).to_dict()
+        if len(got["posting_text"]) > len(d["description"]) * 0.6:
+            fields["posting_text"] = got["posting_text"]
+        fields["questions_text"] = got["questions_text"]
+        fields["ats"] = got["ats"] or fields["ats"]
+        if not got["questions_text"]:
+            message = got.get("message") or "No application questions came through. Paste them in when you reach the form."
+    except fetcher.FetchError as e:
+        message = f"Couldn't open the full posting ({e}) so the summary was saved. Check it on the Overview tab."
+    job_id = db.create_job(fields)
+    db.update_lead(lead_id, status="added", job_id=job_id)
+    return {"id": job_id, "message": message}
 
 
 # ---------- frontend ----------

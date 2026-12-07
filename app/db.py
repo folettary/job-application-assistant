@@ -48,6 +48,21 @@ CREATE TABLE IF NOT EXISTS draft_history (
     reason TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL UNIQUE,
+    source TEXT NOT NULL,
+    data TEXT NOT NULL,
+    score INTEGER,
+    assessment TEXT,
+    score_sig TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    dismiss_reason TEXT NOT NULL DEFAULT '',
+    job_id INTEGER,
+    seen INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
 """
 
 DRAFT_KINDS = ("resume", "cover_letter", "answers")
@@ -224,3 +239,82 @@ def draft_history(job_id: int, kind: str) -> list[dict]:
             (job_id, kind),
         ).fetchall()
     return [{**dict(r), "content": json.loads(r["content"])} for r in rows]
+
+
+# ---------- suggested jobs (leads) ----------
+# status: new (in her feed) | hidden (filtered out by her preferences) | saved | dismissed | added (became a job)
+
+LEAD_STATUSES = ("new", "hidden", "saved", "dismissed", "added")
+
+
+def _lead_row(r: sqlite3.Row) -> dict:
+    d = dict(r)
+    d["data"] = json.loads(d["data"])
+    d["assessment"] = json.loads(d["assessment"]) if d["assessment"] else None
+    return d
+
+
+def list_leads(statuses: tuple[str, ...] | None = None) -> list[dict]:
+    q, args = "SELECT * FROM leads", ()
+    if statuses:
+        q += f" WHERE status IN ({','.join('?' * len(statuses))})"
+        args = statuses
+    with connect() as c:
+        rows = c.execute(q + " ORDER BY COALESCE(score, -1) DESC, id DESC", args).fetchall()
+    return [_lead_row(r) for r in rows]
+
+
+def get_lead(lead_id: int) -> dict | None:
+    with connect() as c:
+        r = c.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    return _lead_row(r) if r else None
+
+
+def lead_by_key(key: str) -> dict | None:
+    with connect() as c:
+        r = c.execute("SELECT * FROM leads WHERE key = ?", (key,)).fetchone()
+    return _lead_row(r) if r else None
+
+
+def upsert_lead(key: str, source: str, data: dict) -> int:
+    ts = now()
+    with connect() as c:
+        c.execute(
+            "INSERT INTO leads (key, source, data, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET data = excluded.data, last_seen = excluded.last_seen",
+            (key, source, json.dumps(data), ts, ts),
+        )
+        return c.execute("SELECT id FROM leads WHERE key = ?", (key,)).fetchone()["id"]
+
+
+def update_lead(lead_id: int, **fields) -> None:
+    allowed = {"score", "assessment", "score_sig", "status", "dismiss_reason", "job_id", "seen"}
+    sets, vals = [], []
+    for k, v in fields.items():
+        if k not in allowed:
+            continue
+        if k == "assessment" and v is not None:
+            v = json.dumps(v)
+        sets.append(f"{k} = ?")
+        vals.append(v)
+    if sets:
+        with connect() as c:
+            c.execute(f"UPDATE leads SET {', '.join(sets)} WHERE id = ?", (*vals, lead_id))
+
+
+def prune_leads(keep_keys: set[str]) -> None:
+    """Drop feed leads that no longer turned up (closed postings or no longer matching). Keeps her choices."""
+    with connect() as c:
+        rows = c.execute("SELECT id, key FROM leads WHERE status IN ('new', 'hidden')").fetchall()
+        stale = [r["id"] for r in rows if r["key"] not in keep_keys]
+        c.executemany("DELETE FROM leads WHERE id = ?", [(i,) for i in stale])
+
+
+def mark_leads_seen() -> None:
+    with connect() as c:
+        c.execute("UPDATE leads SET seen = 1 WHERE status = 'new'")
+
+
+def job_urls() -> set[str]:
+    with connect() as c:
+        return {r["url"] for r in c.execute("SELECT url FROM jobs WHERE url != ''").fetchall()}

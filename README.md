@@ -42,6 +42,27 @@ Runs locally on a Mac; all data stays in `data/assistant.db` on that Mac.
    (contact info, work history, education, answers) into the employer's form, with tips per system.
    She submits it herself, then clicks "I've submitted it" to track it.
 
+## Suggested jobs ("For you")
+
+Tailor looks for new openings that fit her profile, about twice a day while it's running, and lists the best
+ones (at most 30) under **For you**. She sets **Preferences**: the roles she wants, home and how far she'd commute,
+remote / hybrid / on-site, minimum pay, job type, how recent, words or companies to skip, and a note in her own words.
+Nothing is applied to automatically: she picks a job, clicks **Start application**, and it becomes a normal job with
+the full posting and its application questions.
+
+Where the jobs come from (public APIs offered for this, no scraping):
+- **Companies she follows**: paste a careers page; Greenhouse, Lever and Ashby job boards are read from their public
+  job board APIs. These also bring every application question in when she starts.
+- **The Muse**: public jobs API, no key needed (near home and remote).
+- **Remotive**: public remote-jobs API. Called at most every 6 hours, and each listing links back to Remotive, as their terms ask.
+- **Adzuna** (optional, free key in Settings): the broadest source, and it searches by distance from home.
+
+Her hard preferences (distance, work style, pay, job type, skip list) are applied in code. Distances use OpenStreetMap
+place lookups, cached and kept to one a second. With an Anthropic API key, Claude (Haiku) then reads each remaining
+posting against her profile, scores the fit, says why in a sentence, and lists real gaps. Without a key, jobs are
+ranked by a keyword match with her titles and skills. When she passes on a job she can say why, and Claude takes
+that into account next time.
+
 ## Models
 
 - Drafting: `claude-opus-5-5` (override with `JAA_DRAFT_MODEL`)
@@ -57,8 +78,6 @@ pip install -r requirements.txt pytest
 python -m pytest
 ```
 
-Planned next: a Chrome extension that fills the open application form from the approved packet,
-one page at a time, never clicking submit.
 
 ## Open it like a regular Mac app
 
